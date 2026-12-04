@@ -1,0 +1,19 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "TowerMap BW: tests and debug APK",
+			"type": "shell",
+			"command": "${workspaceFolder}\\gradlew.bat",
+			"args": [
+				"compileDebugAndroidTestKotlin",
+				"testDebugUnitTest",
+				"assembleDebug",
+				"--console=plain"
+			],
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}

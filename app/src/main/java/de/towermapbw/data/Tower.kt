@@ -1,0 +1,49 @@
+package de.towermapbw.data
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+val MARKER_EMOJIS = listOf("🗼", "📡", "⛰️", "🌉", "🏛️", "🏭", "🪖", "💧", "📍", "🎡")
+
+fun markerEmojiImageId(emoji: String): String =
+    "tower-emoji-" + emoji.codePoints().toArray().joinToString("-")
+
+@Entity(tableName = "towers", indices = [Index(value = ["osmId"], unique = true)])
+data class Tower(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val osmId: Long? = null,
+    val name: String,
+    val objectType: String = "Turm",
+    val markerEmoji: String = "",
+    val heightMeters: Double? = null,
+    val constructionYear: Int? = null,
+    val structure: String = "",
+    val material: String = "",
+    val operator: String = "",
+    val latitude: Double,
+    val longitude: Double,
+    val county: String = "",
+    val municipality: String = "",
+    val photoUris: String = "",
+    val source: String = "Eigener Eintrag",
+    val sourceUrl: String = "",
+    val isCustom: Boolean = true,
+    val favorite: Boolean = false,
+    val visited: Boolean = false,
+    val interesting: Boolean = false,
+    val category: String = "",
+    val customColor: Int? = null,
+    val notes: String = "",
+    val updatedAt: Long = System.currentTimeMillis(),
+    val deletedAt: Long? = null
+)
+
+@Entity(tableName = "tower_changes")
+data class TowerChange(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val towerId: Long,
+    val changedAt: Long = System.currentTimeMillis(),
+    val action: String,
+    val summary: String
+)

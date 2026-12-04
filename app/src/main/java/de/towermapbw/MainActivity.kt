@@ -1,0 +1,1178 @@
+package de.towermapbw
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Looper
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.room.Room
+import coil.compose.AsyncImage
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.PropertyFactory.circleColor
+import org.maplibre.android.style.layers.PropertyFactory.circleRadius
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.Point
+import de.towermapbw.data.Tower
+import de.towermapbw.data.TowerChange
+import de.towermapbw.data.TowerDatabase
+import de.towermapbw.data.TowerRepository
+import de.towermapbw.data.MARKER_EMOJIS
+import de.towermapbw.map.MapStyle
+import de.towermapbw.map.TowerMapView
+import de.towermapbw.ui.TowerMapTheme
+import de.towermapbw.ui.heightColor
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.text.DateFormat
+import java.util.Date
+
+class MainActivity : ComponentActivity() {
+    private val database by lazy {
+        Room.databaseBuilder(applicationContext, TowerDatabase::class.java, "tower-map-bw.db")
+            .addMigrations(TowerDatabase.MIGRATION_1_2, TowerDatabase.MIGRATION_2_3)
+            .build()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        MapLibre.getInstance(this)
+        val repository = TowerRepository(database.towerDao())
+        setContent {
+            var darkMode by rememberSaveable { mutableStateOf(true) }
+            SideEffect {
+                val systemBars = WindowCompat.getInsetsController(window, window.decorView)
+                systemBars.isAppearanceLightStatusBars = !darkMode
+                systemBars.isAppearanceLightNavigationBars = !darkMode
+            }
+            TowerMapTheme(darkMode) {
+                TowerMapApp(repository, darkMode, { darkMode = it })
+            }
+        }
+    }
+}
+
+private enum class Page { MAP, LIST, FAVORITES, STATS, TRASH }
+private val OBJECT_TYPES = listOf("Turm", "Sendeturm", "Aussichtspunkt", "Denkmal", "Brücke", "Bunker", "Industrieanlage", "Wasserturm", "Sonstiges", "Eigener Typ")
+private fun defaultMarkerEmoji(type: String): String = when (type) {
+    "Turm" -> "🗼"
+    "Sendeturm" -> "📡"
+    "Aussichtspunkt" -> "⛰️"
+    "Denkmal" -> "🏛️"
+    "Brücke" -> "🌉"
+    "Bunker" -> "🪖"
+    "Industrieanlage" -> "🏭"
+    "Wasserturm" -> "💧"
+    else -> "📍"
+}
+private enum class ExportFormat(val mime: String, val extension: String) {
+    CSV("text/csv", "csv"), GEOJSON("application/geo+json", "geojson"), KML("application/vnd.google-earth.kml+xml", "kml"), BACKUP("application/json", "json")
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun TowerMapApp(repository: TowerRepository, darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val towers by repository.observeTowers().collectAsState(initial = emptyList())
+    val trash by repository.observeTrash().collectAsState(initial = emptyList())
+    val count by repository.observeCount().collectAsState(initial = 0)
+    var page by rememberSaveable { mutableStateOf(Page.MAP) }
+    var mapStyle by rememberSaveable { mutableStateOf(MapStyle.DARK) }
+    var selectedTower by remember { mutableStateOf<Tower?>(null) }
+    var editTower by remember { mutableStateOf<Tower?>(null) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var menuOpen by remember { mutableStateOf(false) }
+    var styleMenuOpen by remember { mutableStateOf(false) }
+    var filterOpen by rememberSaveable { mutableStateOf(false) }
+    var onlyVisited by rememberSaveable { mutableStateOf(false) }
+    var onlyNotVisited by rememberSaveable { mutableStateOf(false) }
+    var onlyInteresting by rememberSaveable { mutableStateOf(false) }
+    var structureFilter by rememberSaveable { mutableStateOf("") }
+    var materialFilter by rememberSaveable { mutableStateOf("") }
+    var heightLimit by rememberSaveable { mutableDoubleStateOf(1000.0) }
+    var status by remember { mutableStateOf("") }
+    var syncing by remember { mutableStateOf(false) }
+    var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
+    var selectingLocation by remember { mutableStateOf(false) }
+    var pendingLocationTower by remember { mutableStateOf<Tower?>(null) }
+    var distanceMode by remember { mutableStateOf(false) }
+    var distanceStart by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var distanceText by remember { mutableStateOf("") }
+    var showEmfInfo by remember { mutableStateOf(false) }
+    var duplicateWarning by remember { mutableStateOf(false) }
+    var duplicateWarningText by remember { mutableStateOf("") }
+    var pendingSave by remember { mutableStateOf<Tower?>(null) }
+    var permanentlyDeleting by remember { mutableStateOf<Tower?>(null) }
+    var history by remember { mutableStateOf<List<TowerChange>>(emptyList()) }
+    val snackbar = remember { SnackbarHostState() }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { uri ->
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+        editTower = editTower?.copy(photoUris = (editTower?.photoUris.orEmpty().lines() + uris.map(Uri::toString)).filter(String::isNotBlank).distinct().joinToString("\n"))
+    }
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            runCatching {
+                val input = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Datei konnte nicht geöffnet werden")
+                val name = uri.lastPathSegment.orEmpty()
+                val imported = TowerFileTransfer.parse(name, input)
+                imported.forEach { repository.saveImported(it) }
+                snackbar.showSnackbar("${imported.size} Objekte importiert")
+            }.onFailure { snackbar.showSnackbar("Import fehlgeschlagen: ${it.message}") }
+        }
+    }
+    var pendingExport by remember { mutableStateOf(ExportFormat.CSV) }
+    val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        if (uri != null) scope.launch {
+            runCatching {
+                val data = if (pendingExport == ExportFormat.BACKUP) repository.getAll() else towers
+                val text = when (pendingExport) {
+                    ExportFormat.CSV -> TowerFileTransfer.toCsv(data)
+                    ExportFormat.GEOJSON -> TowerFileTransfer.toGeoJson(data)
+                    ExportFormat.KML -> TowerFileTransfer.toKml(data)
+                    ExportFormat.BACKUP -> TowerFileTransfer.toBackup(data)
+                }
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
+                    ?: error("Datei konnte nicht angelegt werden")
+                snackbar.showSnackbar("Export gespeichert")
+            }.onFailure { snackbar.showSnackbar("Export fehlgeschlagen: ${it.message}") }
+        }
+    }
+    val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        if (grants.values.any { it }) locateUser(context, mapRef) else Toast.makeText(context, "Standortzugriff wurde nicht erteilt", Toast.LENGTH_SHORT).show()
+    }
+
+    LaunchedEffect(Unit) {
+        syncing = true
+        runCatching { repository.syncOpenStreetMap() }
+            .onSuccess { status = "$it OSM-Objekte synchronisiert" }
+            .onFailure { status = "Offline: lokale Einträge verfügbar (${it.message.orEmpty().take(90)})" }
+        syncing = false
+    }
+
+    val visibleTowers = towers.filter { tower ->
+        val searchMatch = search.isBlank() || listOf(
+            tower.name, tower.objectType, tower.municipality, tower.county, tower.structure, tower.material, tower.category, tower.notes,
+            tower.heightMeters?.toString().orEmpty(), tower.constructionYear?.toString().orEmpty()
+        ).any { it.contains(search, true) }
+        searchMatch && (page != Page.FAVORITES || tower.favorite) &&
+            (!onlyVisited || tower.visited) && (!onlyNotVisited || !tower.visited) &&
+            (!onlyInteresting || tower.interesting) &&
+            (tower.heightMeters == null || tower.heightMeters <= heightLimit) &&
+            (structureFilter.isBlank() || tower.structure.contains(structureFilter, true)) &&
+            (materialFilter.isBlank() || tower.material.contains(materialFilter, true))
+    }
+
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = drawerState.isOpen,
+        drawerContent = {
+            ModalDrawerSheet {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), shape = RoundedCornerShape(18.dp), modifier = Modifier.size(64.dp)) {
+                        androidx.compose.foundation.Image(painterResource(R.drawable.ic_towermap_logo), "TowerMap BW Logo", Modifier.padding(7.dp))
+                    }
+                    Text("TowerMap BW", style = MaterialTheme.typography.titleLarge)
+                    Text("KARTENATLAS BADEN-WUERTTEMBERG", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+                NavigationDrawerItem(
+                    label = { Text("Karte") }, icon = { Icon(Icons.Default.Map, null) }, selected = page == Page.MAP,
+                    onClick = { page = Page.MAP; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Alle Objekte") }, icon = { Icon(Icons.AutoMirrored.Filled.List, null) }, selected = page == Page.LIST,
+                    onClick = { page = Page.LIST; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Favoriten") }, icon = { Icon(Icons.Default.Star, null) }, selected = page == Page.FAVORITES,
+                    onClick = { page = Page.FAVORITES; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Statistik") }, icon = { Icon(Icons.Default.BarChart, null) }, selected = page == Page.STATS,
+                    onClick = { page = Page.STATS; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                NavigationDrawerItem(
+                    label = { Text("Papierkorb (${trash.size})") }, icon = { Icon(Icons.Default.Delete, null) }, selected = page == Page.TRASH,
+                    onClick = { page = Page.TRASH; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+        }
+    ) {
+    Scaffold(
+        topBar = {
+            Surface(
+                modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                tonalElevation = 0.dp
+            ) {
+            TopAppBar(
+                windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                title = {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.size(38.dp).clickable { scope.launch { drawerState.open() } }
+                        ) {
+                            androidx.compose.foundation.Image(painterResource(R.drawable.ic_towermap_logo), "Menü öffnen", Modifier.padding(4.dp))
+                        }
+                        if (page != Page.STATS && page != Page.TRASH) {
+                            OutlinedTextField(
+                                value = search,
+                                onValueChange = { search = it },
+                                modifier = Modifier.weight(1f).padding(start = 8.dp).height(50.dp),
+                                trailingIcon = {
+                                    if (search.isNotEmpty()) IconButton(onClick = { search = "" }) {
+                                        Icon(Icons.Default.Close, "Suche leeren")
+                                    }
+                                },
+                                placeholder = {
+                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Text("Suchen") }
+                                },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                        } else {
+                            Text("TowerMap BW", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                },
+                navigationIcon = {
+                    if (page == Page.TRASH) IconButton(onClick = { page = Page.LIST }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") }
+                },
+                actions = {
+                    if (page != Page.STATS && page != Page.TRASH) {
+                        IconButton(onClick = {
+                            if (page == Page.MAP) page = Page.LIST
+                            filterOpen = !filterOpen
+                        }) { Icon(Icons.Default.FilterAlt, "Filter") }
+                    }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "Weitere Aktionen") }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (darkMode) "Light Mode" else "Dark Mode") },
+                                leadingIcon = { Icon(if (darkMode) Icons.Default.LightMode else Icons.Default.DarkMode, null) },
+                                onClick = { onDarkModeChange(!darkMode); menuOpen = false }
+                            )
+                            DropdownMenuItem(text = { Text("OSM-Daten aktualisieren") }, leadingIcon = { Icon(Icons.Default.Public, null) }, onClick = {
+                                menuOpen = false
+                                scope.launch {
+                                    syncing = true
+                                    runCatching { repository.syncOpenStreetMap() }
+                                        .onSuccess { snackbar.showSnackbar("$it OSM-Objekte synchronisiert") }
+                                        .onFailure { snackbar.showSnackbar("Synchronisierung fehlgeschlagen: ${it.message}") }
+                                    syncing = false
+                                }
+                            })
+                            DropdownMenuItem(text = { Text("EMF-Daten") }, leadingIcon = { Icon(Icons.Default.Info, null) }, onClick = { showEmfInfo = true; menuOpen = false })
+                            DropdownMenuItem(text = { Text("Papierkorb (${trash.size})") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { page = Page.TRASH; menuOpen = false })
+                            DropdownMenuItem(text = { Text("Datei importieren") }, leadingIcon = { Icon(Icons.Default.Upload, null) }, onClick = { importPicker.launch(arrayOf("text/*", "application/json", "application/geo+json", "application/vnd.google-earth.kml+xml", "*/*")); menuOpen = false })
+                            DropdownMenuItem(text = { Text("CSV exportieren") }, leadingIcon = { Icon(Icons.Default.Download, null) }, onClick = { pendingExport = ExportFormat.CSV; exportPicker.launch("towermap-bw.csv"); menuOpen = false })
+                            DropdownMenuItem(text = { Text("GeoJSON exportieren") }, leadingIcon = { Icon(Icons.Default.Download, null) }, onClick = { pendingExport = ExportFormat.GEOJSON; exportPicker.launch("towermap-bw.geojson"); menuOpen = false })
+                            DropdownMenuItem(text = { Text("KML exportieren") }, leadingIcon = { Icon(Icons.Default.Download, null) }, onClick = { pendingExport = ExportFormat.KML; exportPicker.launch("towermap-bw.kml"); menuOpen = false })
+                            DropdownMenuItem(text = { Text("Backup erstellen") }, leadingIcon = { Icon(Icons.Default.Download, null) }, onClick = { pendingExport = ExportFormat.BACKUP; exportPicker.launch("towermap-bw-backup.json"); menuOpen = false })
+                        }
+                    }
+                }
+            )
+            }
+        },
+        floatingActionButton = {
+            if (page == Page.LIST || page == Page.FAVORITES) FloatingActionButton(onClick = {
+                editTower = Tower(name = "", objectType = "Turm", markerEmoji = defaultMarkerEmoji("Turm"), latitude = 48.55, longitude = 9.0)
+            }, shape = RoundedCornerShape(16.dp)) { Icon(Icons.Default.Add, "Objekt hinzufügen") }
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { padding ->
+        val contentModifier = if (page == Page.MAP) {
+            Modifier.fillMaxSize().background(Color.Transparent)
+        } else {
+            Modifier.fillMaxSize()
+                .background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.surface)))
+                .padding(padding)
+        }
+        Column(contentModifier) {
+            if (page != Page.STATS && page != Page.TRASH) {
+                if (filterOpen && page != Page.MAP) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Maximale Höhe: ${heightLimit.toInt()} m")
+                        Slider(value = heightLimit.toFloat(), onValueChange = { heightLimit = it.toDouble() }, valueRange = 20f..1000f)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = onlyVisited, onClick = { onlyVisited = !onlyVisited; if (onlyVisited) onlyNotVisited = false }, label = { Text("Besucht") })
+                            FilterChip(selected = onlyNotVisited, onClick = { onlyNotVisited = !onlyNotVisited; if (onlyNotVisited) onlyVisited = false }, label = { Text("Offen") })
+                            FilterChip(selected = onlyInteresting, onClick = { onlyInteresting = !onlyInteresting }, label = { Text("Interessant") })
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(structureFilter, { structureFilter = it }, Modifier.weight(1f), label = { Text("Bauart") }, singleLine = true)
+                            OutlinedTextField(materialFilter, { materialFilter = it }, Modifier.weight(1f), label = { Text("Material") }, singleLine = true)
+                        }
+                    }
+                }
+            }
+            when (page) {
+                Page.MAP -> Box(Modifier.fillMaxSize()) {
+                    TowerMapView(
+                        towers = visibleTowers,
+                        mapStyle = mapStyle,
+                        onTowerSelected = { selectedTower = it },
+                        onMapTapped = { lat, lon ->
+                            if (selectingLocation && pendingLocationTower != null) {
+                                pendingLocationTower?.let { editTower = it.copy(latitude = lat, longitude = lon) }
+                                pendingLocationTower = null
+                                selectingLocation = false
+                            } else if (distanceMode) {
+                                val start = distanceStart
+                                if (start == null) {
+                                    distanceStart = lat to lon
+                                    distanceText = "Startpunkt gewählt"
+                                } else {
+                                    distanceText = "${distanceMeters(start.first, start.second, lat, lon)}"
+                                    distanceStart = null
+                                    distanceMode = false
+                                }
+                            }
+                        },
+                        onMapReady = { mapRef = it },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (page == Page.MAP) Column(
+                        Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 88.dp, end = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box {
+                            OutlinedButton(
+                                onClick = { styleMenuOpen = true },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f))
+                            ) {
+                                Icon(Icons.Default.Layers, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Karte")
+                            }
+                            DropdownMenu(expanded = styleMenuOpen, onDismissRequest = { styleMenuOpen = false }) {
+                                MapStyle.entries.forEach { style ->
+                                    DropdownMenuItem(text = { Text(style.label) }, onClick = { mapStyle = style; styleMenuOpen = false })
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { resetMapNorth(mapRef) },
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f))
+                        ) {
+                            Icon(Icons.Default.Explore, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Nord")
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 14.dp),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SmallFloatingActionButton(
+                            onClick = {
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                                ) locateUser(context, mapRef) else locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+                        ) {
+                            Icon(Icons.Default.MyLocation, contentDescription = "Zum eigenen Standort")
+                        }
+                        FloatingActionButton(
+                            onClick = { editTower = Tower(name = "", objectType = "Turm", markerEmoji = defaultMarkerEmoji("Turm"), latitude = 48.55, longitude = 9.0) },
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Icon(Icons.Default.Add, "Objekt hinzufügen")
+                        }
+                    }
+                    if (selectingLocation || distanceText.isNotBlank()) Column(
+                        Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 10.dp, top = 88.dp)
+                    ) {
+                        if (selectingLocation || distanceText.isNotBlank()) {
+                            Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f), shape = MaterialTheme.shapes.small, modifier = Modifier.padding(top = 6.dp)) {
+                                Text(if (selectingLocation) "Kartenpunkt antippen" else distanceText, Modifier.padding(10.dp))
+                            }
+                        }
+                    }
+                    Row(Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { distanceMode = !distanceMode; distanceStart = null; distanceText = if (distanceMode) "Ersten Punkt antippen" else "" },
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f))
+                        ) {
+                            Icon(Icons.Default.Straighten, null); Spacer(Modifier.width(6.dp)); Text("Distanz")
+                        }
+                        if (selectingLocation) OutlinedButton(
+                            onClick = { selectingLocation = false; editTower = pendingLocationTower; pendingLocationTower = null },
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f))
+                        ) { Text("Abbrechen") }
+                    }
+                }
+                Page.LIST, Page.FAVORITES -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    item {
+                        Text(
+                            "${visibleTowers.size} Objekte${if (syncing) " · Synchronisiere …" else if (status.isNotBlank()) " · ${status.take(64)}" else ""}",
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    items(visibleTowers, key = { it.id }) { tower -> TowerRow(tower, onClick = { selectedTower = tower }) }
+                }
+                Page.STATS -> StatisticsPage(towers, count)
+                Page.TRASH -> LazyColumn(Modifier.fillMaxSize()) {
+                    item { Text("Gelöschte Einträge", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge) }
+                    items(trash, key = { it.id }) { tower ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) { Text(tower.name); Text("${tower.latitude}, ${tower.longitude}", style = MaterialTheme.typography.bodySmall) }
+                            IconButton(onClick = { scope.launch { repository.restore(tower); snackbar.showSnackbar("Eintrag wiederhergestellt") } }) { Icon(Icons.Default.Restore, "Wiederherstellen") }
+                            IconButton(onClick = { permanentlyDeleting = tower }) { Icon(Icons.Default.Delete, "Endgültig löschen") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    }
+
+    if (editTower != null) TowerEditorDialog(
+        tower = editTower!!,
+        onDismiss = { editTower = null; duplicateWarning = false; pendingSave = null },
+        onPickLocation = { draft -> pendingLocationTower = draft; editTower = null; selectingLocation = true; page = Page.MAP },
+        onPickPhotos = { draft -> editTower = draft; photoPicker.launch(arrayOf("image/*")) },
+        onSave = { draft ->
+            scope.launch {
+                if (draft.name.isBlank() || draft.latitude !in -90.0..90.0 || draft.longitude !in -180.0..180.0) {
+                    snackbar.showSnackbar("Name und gültige Koordinaten sind erforderlich")
+                    return@launch
+                }
+                val matches = if (draft.id == 0L) {
+                    (repository.nearby(draft.latitude, draft.longitude) + repository.getAll().filter { it.name.trim().equals(draft.name.trim(), true) })
+                        .distinctBy { it.id }
+                } else emptyList()
+                if (matches.isNotEmpty() && pendingSave == null) {
+                    pendingSave = draft
+                    duplicateWarningText = "Ähnliche oder nahe Einträge: ${matches.joinToString { it.name }}. Trotzdem speichern?"
+                    duplicateWarning = true
+                } else {
+                    repository.save(draft)
+                    editTower = null
+                    pendingSave = null
+                    snackbar.showSnackbar("Turm gespeichert")
+                }
+            }
+        }
+    )
+
+    if (duplicateWarning && pendingSave != null) AlertDialog(
+        onDismissRequest = { duplicateWarning = false; pendingSave = null },
+        icon = { Icon(Icons.Default.Warning, null) },
+        title = { Text("Möglicher Duplikateintrag") },
+        text = { Text(duplicateWarningText) },
+        confirmButton = { TextButton(onClick = {
+            val draft = pendingSave!!
+            scope.launch { repository.save(draft); editTower = null; pendingSave = null; duplicateWarning = false; snackbar.showSnackbar("Turm gespeichert") }
+        }) { Text("Trotzdem speichern") } },
+        dismissButton = { TextButton(onClick = { duplicateWarning = false; pendingSave = null }) { Text("Prüfen") } }
+    )
+
+    if (permanentlyDeleting != null) AlertDialog(
+        onDismissRequest = { permanentlyDeleting = null },
+        icon = { Icon(Icons.Default.Warning, null) },
+        title = { Text("Eintrag endgültig löschen?") },
+        text = { Text("${permanentlyDeleting?.name} kann danach nicht wiederhergestellt werden.") },
+        confirmButton = { TextButton(onClick = {
+            val tower = permanentlyDeleting ?: return@TextButton
+            scope.launch { repository.permanentlyDelete(tower); permanentlyDeleting = null; snackbar.showSnackbar("Endgültig gelöscht") }
+        }) { Text("Endgültig löschen") } },
+        dismissButton = { TextButton(onClick = { permanentlyDeleting = null }) { Text("Abbrechen") } }
+    )
+
+    if (selectedTower != null) {
+        LaunchedEffect(selectedTower?.id) { history = selectedTower?.let { repository.history(it.id) }.orEmpty() }
+        TowerDetailDialog(
+            tower = selectedTower!!,
+            history = history,
+            onDismiss = { selectedTower = null },
+            onEdit = { editTower = it; selectedTower = null },
+            onDelete = { tower -> scope.launch { repository.delete(tower); selectedTower = null; snackbar.showSnackbar("In Papierkorb verschoben") } },
+            onUpdate = { updated -> scope.launch { repository.save(updated); selectedTower = updated } },
+            onNavigate = { tower ->
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${tower.latitude},${tower.longitude}"))
+                runCatching { context.startActivity(intent) }.onFailure { Toast.makeText(context, "Keine Navigations-App verfügbar", Toast.LENGTH_SHORT).show() }
+            },
+            onShare = { tower ->
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, "${tower.name}\n${tower.latitude}, ${tower.longitude}\n${tower.sourceUrl}")
+                }
+                context.startActivity(Intent.createChooser(intent, "Turm teilen"))
+            }
+        )
+    }
+
+    if (showEmfInfo) AlertDialog(
+        onDismissRequest = { showEmfInfo = false },
+        icon = { Icon(Icons.Default.Info, null) },
+        title = { Text("EMF-Daten") },
+        text = { Text("Es ist keine verifizierte, maschinenlesbare öffentliche EMF-Messdatenquelle für diese Karte konfiguriert. Daher werden keine Messwerte oder berechneten Werte angezeigt. Messungen und Berechnungen müssen getrennt und mit Quelle, Zeitpunkt und Methode ausgewiesen werden.") },
+        confirmButton = { TextButton(onClick = { showEmfInfo = false }) { Text("Schließen") } }
+    )
+}
+
+@Composable
+private fun TowerRow(tower: Tower, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(13.dp), modifier = Modifier.size(44.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                if (tower.markerEmoji.isBlank()) {
+                    Icon(Icons.Default.Place, null, tint = Color(android.graphics.Color.parseColor(tower.customColor?.let { String.format("#%06X", 0xFFFFFF and it) } ?: heightColor(tower.heightMeters))), modifier = Modifier.size(23.dp))
+                } else {
+                    Text(tower.markerEmoji, style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(tower.name, style = MaterialTheme.typography.titleSmall)
+            Text(listOfNotNull(tower.objectType, tower.municipality.ifBlank { null }, tower.county.ifBlank { null }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        tower.heightMeters?.let { Text("${"%.0f".format(it)} m", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary) }
+        if (tower.favorite) Icon(Icons.Default.Favorite, null, Modifier.padding(start = 8.dp).size(16.dp), tint = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun StatisticsPage(towers: List<Tower>, count: Int) {
+    val knownHeights = towers.mapNotNull(Tower::heightMeters)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Statistik", style = MaterialTheme.typography.headlineSmall)
+        Text("$count erfasste Objekte · ${knownHeights.size} mit bekannter Höhe")
+        Text("Favoriten: ${towers.count { it.favorite }} · Besucht: ${towers.count { it.visited }} · Interessant: ${towers.count { it.interesting }}")
+        Text("Eigene Einträge: ${towers.count { it.isCustom }} · OpenStreetMap: ${towers.count { !it.isCustom }}")
+        Text("Objektarten", style = MaterialTheme.typography.titleMedium)
+        towers.groupingBy { it.objectType }.eachCount().toList().sortedByDescending { it.second }.forEach { (type, amount) ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Place, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Text(type, Modifier.weight(1f).padding(start = 10.dp))
+                Text(amount.toString(), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        val tallest = towers.filter { it.heightMeters != null }.maxByOrNull { it.heightMeters!! }
+        Text("Höhenvergleich", style = MaterialTheme.typography.titleMedium)
+        Text(tallest?.let { "Höchstes Objekt: ${it.name} · ${"%.1f".format(it.heightMeters)} m" } ?: "Keine Höhenangaben verfügbar")
+        listOf("< 20 m" to towers.count { it.heightMeters != null && it.heightMeters < 20 }, "20–50 m" to towers.count { it.heightMeters != null && it.heightMeters >= 20 && it.heightMeters < 50 }, "50–100 m" to towers.count { it.heightMeters != null && it.heightMeters >= 50 && it.heightMeters < 100 }, "100–150 m" to towers.count { it.heightMeters != null && it.heightMeters >= 100 && it.heightMeters <= 150 }, "> 150 m" to towers.count { it.heightMeters != null && it.heightMeters > 150 }, "Unbekannt" to towers.count { it.heightMeters == null }).forEach { (label, amount) ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).background(Color(android.graphics.Color.parseColor(heightColor(when (label) { "< 20 m" -> 10.0; "20–50 m" -> 30.0; "50–100 m" -> 75.0; "100–150 m" -> 125.0; "> 150 m" -> 175.0; else -> null }))), CircleShape))
+                Text(label, Modifier.weight(1f).padding(start = 10.dp))
+                Text(amount.toString())
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TowerEditorDialog(
+    tower: Tower,
+    onDismiss: () -> Unit,
+    onPickLocation: (Tower) -> Unit,
+    onPickPhotos: (Tower) -> Unit,
+    onSave: (Tower) -> Unit
+) {
+    var draft by remember(tower.id, tower.updatedAt) { mutableStateOf(tower) }
+    var heightText by remember(tower.id) { mutableStateOf(tower.heightMeters?.toString().orEmpty()) }
+    var yearText by remember(tower.id) { mutableStateOf(tower.constructionYear?.toString().orEmpty()) }
+    var latitudeText by remember(tower.id) { mutableStateOf(tower.latitude.toString()) }
+    var longitudeText by remember(tower.id) { mutableStateOf(tower.longitude.toString()) }
+    LaunchedEffect(tower.photoUris) {
+        if (tower.photoUris != draft.photoUris) draft = draft.copy(photoUris = tower.photoUris)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (tower.id == 0L) "Objekt hinzufügen" else "Objekt bearbeiten") },
+        text = {
+            Column(Modifier.heightIn(max = 580.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                EditorField("Name", draft.name) { draft = draft.copy(name = it) }
+                Text("Objektart", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    OBJECT_TYPES.forEach { type ->
+                        FilterChip(selected = draft.objectType == type, onClick = {
+                            draft = draft.copy(objectType = type, markerEmoji = defaultMarkerEmoji(type))
+                        }, label = { Text(type) })
+                    }
+                }
+                if (draft.objectType == "Eigener Typ" || draft.objectType !in OBJECT_TYPES) {
+                    EditorField("Eigene Objektart", draft.objectType.takeUnless { it == "Eigener Typ" }.orEmpty()) { draft = draft.copy(objectType = it) }
+                }
+                EditorField("Höhe (m)", heightText, KeyboardType.Decimal) { heightText = it; draft = draft.copy(heightMeters = it.replace(',', '.').toDoubleOrNull()) }
+                EditorField("Baujahr", yearText, KeyboardType.Number) { yearText = it; draft = draft.copy(constructionYear = it.toIntOrNull()) }
+                EditorField("Bauart / Ausführung", draft.structure) { draft = draft.copy(structure = it) }
+                EditorField("Material", draft.material) { draft = draft.copy(material = it) }
+                EditorField("Betreiber", draft.operator) { draft = draft.copy(operator = it) }
+                EditorField("Breitengrad", latitudeText, KeyboardType.Decimal) { latitudeText = it; it.replace(',', '.').toDoubleOrNull()?.let { value -> draft = draft.copy(latitude = value) } }
+                EditorField("Längengrad", longitudeText, KeyboardType.Decimal) { longitudeText = it; it.replace(',', '.').toDoubleOrNull()?.let { value -> draft = draft.copy(longitude = value) } }
+                OutlinedButton(onClick = { onPickLocation(draft) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Place, null); Spacer(Modifier.width(6.dp)); Text("Standort auf Karte wählen") }
+                EditorField("Landkreis", draft.county) { draft = draft.copy(county = it) }
+                EditorField("Gemeinde", draft.municipality) { draft = draft.copy(municipality = it) }
+                EditorField("Eigene Kategorie", draft.category) { draft = draft.copy(category = it) }
+                Row {
+                    FilterChip(draft.favorite, { draft = draft.copy(favorite = !draft.favorite) }, label = { Text("Favorit") })
+                    Spacer(Modifier.width(6.dp))
+                    FilterChip(draft.visited, { draft = draft.copy(visited = !draft.visited) }, label = { Text("Besucht") })
+                    Spacer(Modifier.width(6.dp))
+                    FilterChip(draft.interesting, { draft = draft.copy(interesting = !draft.interesting) }, label = { Text("Interessant") })
+                }
+                Text("Markerfarbe")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listOf(0xFF32C878, 0xFFF4D44D, 0xFFF19A38, 0xFFE95454, 0xFFA477EF, 0xFF44A7E8).forEach { argb ->
+                        Box(Modifier.size(30.dp).background(Color(argb), CircleShape).clickable { draft = draft.copy(customColor = argb.toInt()) })
+                    }
+                    TextButton(onClick = { draft = draft.copy(customColor = null) }) { Text("Auto") }
+                }
+                Text("Karten-Emoji", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    MARKER_EMOJIS.forEach { emoji ->
+                        FilterChip(
+                            selected = draft.markerEmoji == emoji,
+                            onClick = { draft = draft.copy(markerEmoji = emoji) },
+                            label = { Text(emoji) }
+                        )
+                    }
+                    FilterChip(
+                        selected = draft.markerEmoji.isBlank(),
+                        onClick = { draft = draft.copy(markerEmoji = "") },
+                        label = { Text("Farbe") }
+                    )
+                }
+                EditorField("Notizen", draft.notes, singleLine = false) { draft = draft.copy(notes = it) }
+                OutlinedButton(onClick = { onPickPhotos(draft) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.PhotoLibrary, null); Spacer(Modifier.width(6.dp)); Text("Fotos auswählen (${draft.photoUris.lines().count(String::isNotBlank)})") }
+                Text("Quelle: ${draft.source}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(draft) }) { Text("Speichern") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } }
+    )
+}
+
+@Composable
+private fun EditorField(label: String, value: String, keyboardType: KeyboardType = KeyboardType.Text, singleLine: Boolean = true, onValueChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value, onValueChange = onValueChange, modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) }, singleLine = singleLine,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType)
+    )
+}
+
+@Composable
+private fun TowerDetailDialog(
+    tower: Tower,
+    history: List<TowerChange>,
+    onDismiss: () -> Unit,
+    onEdit: (Tower) -> Unit,
+    onDelete: (Tower) -> Unit,
+    onUpdate: (Tower) -> Unit,
+    onNavigate: (Tower) -> Unit,
+    onShare: (Tower) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tower.name) },
+        text = {
+            Column(Modifier.heightIn(max = 580.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TowerInfo("Höhe", tower.heightMeters?.let { "${"%.1f".format(it)} m" } ?: "Unbekannt")
+                TowerInfo("Baujahr", tower.constructionYear?.toString() ?: "Unbekannt")
+                TowerInfo("Objektart", tower.objectType)
+                TowerInfo("Kartenmarker", tower.markerEmoji.ifBlank { "Farbstufe" })
+                TowerInfo("Bauart", tower.structure.ifBlank { "Unbekannt" })
+                TowerInfo("Material", tower.material.ifBlank { "Unbekannt" })
+                TowerInfo("Betreiber", tower.operator.ifBlank { "Unbekannt" })
+                TowerInfo("Koordinaten", "${tower.latitude}, ${tower.longitude}")
+                TowerInfo("Landkreis", tower.county.ifBlank { "Unbekannt" })
+                TowerInfo("Gemeinde", tower.municipality.ifBlank { "Unbekannt" })
+                TowerInfo("Quelle", tower.source)
+                if (tower.sourceUrl.isNotBlank()) Text(tower.sourceUrl, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                if (tower.category.isNotBlank()) TowerInfo("Kategorie", tower.category)
+                if (tower.notes.isNotBlank()) TowerInfo("Notizen", tower.notes)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(tower.favorite, { onUpdate(tower.copy(favorite = !tower.favorite)) }, label = { Text("Favorit") })
+                    FilterChip(tower.visited, { onUpdate(tower.copy(visited = !tower.visited)) }, label = { Text("Besucht") })
+                    FilterChip(tower.interesting, { onUpdate(tower.copy(interesting = !tower.interesting)) }, label = { Text("Interessant") })
+                }
+                val images = tower.photoUris.lines().filter { it.startsWith("content://") || it.startsWith("https://") || it.startsWith("http://") }
+                images.forEach { image -> AsyncImage(model = image, contentDescription = "Foto zu ${tower.objectType}", modifier = Modifier.fillMaxWidth().height(170.dp)) }
+                if (images.isEmpty()) Text("Keine Fotos", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (history.isNotEmpty()) {
+                    Text("Änderungsverlauf", style = MaterialTheme.typography.titleSmall)
+                    history.forEach { change -> Text("${DateFormat.getDateTimeInstance().format(Date(change.changedAt))} · ${change.action}: ${change.summary}", style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onEdit(tower) }) { Icon(Icons.Default.Edit, null); Text("Bearbeiten") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onNavigate(tower) }) { Icon(Icons.Default.Directions, null); Text("Route") }
+                TextButton(onClick = { onShare(tower) }) { Icon(Icons.Default.Share, null); Text("Teilen") }
+                if (tower.isCustom) TextButton(onClick = { onDelete(tower) }) { Icon(Icons.Default.Delete, null); Text("Löschen") }
+            }
+        }
+    )
+}
+
+@Composable
+private fun TowerInfo(label: String, value: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, Modifier.width(104.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+private fun resetMapNorth(map: MapLibreMap?) {
+    val currentMap = map ?: return
+    val camera = currentMap.cameraPosition
+    currentMap.animateCamera(
+        CameraUpdateFactory.newCameraPosition(
+            CameraPosition.Builder()
+                .target(camera.target)
+                .zoom(camera.zoom)
+                .bearing(0.0)
+                .tilt(0.0)
+                .build()
+        )
+    )
+}
+
+private fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): String {
+    val earthRadius = 6_371_000.0
+    val latitudeDelta = Math.toRadians(lat2 - lat1)
+    val longitudeDelta = Math.toRadians(lon2 - lon1)
+    val a = kotlin.math.sin(latitudeDelta / 2).let { it * it } +
+        kotlin.math.cos(Math.toRadians(lat1)) * kotlin.math.cos(Math.toRadians(lat2)) *
+        kotlin.math.sin(longitudeDelta / 2).let { it * it }
+    val meters = earthRadius * 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
+    return if (meters >= 1000) "Distanz: ${"%.2f".format(meters / 1000)} km" else "Distanz: ${meters.toInt()} m"
+}
+
+@Suppress("DEPRECATION")
+private fun locateUser(context: Context, map: MapLibreMap?) {
+    if (map == null) return
+    val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    val location = runCatching {
+        manager.getProviders(true).asSequence().mapNotNull(manager::getLastKnownLocation).maxByOrNull(Location::getTime)
+    }.getOrNull()
+    if (location != null) {
+        showLocationMarker(map, location)
+        map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(location.latitude, location.longitude), 13.0))
+        return
+    }
+    val provider = manager.getProviders(true).firstOrNull() ?: return Toast.makeText(context, "Kein Standortanbieter aktiv", Toast.LENGTH_SHORT).show()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        manager.getCurrentLocation(provider, null, context.mainExecutor) { current ->
+            if (current == null) {
+                Toast.makeText(context, "Standort nicht verfügbar", Toast.LENGTH_SHORT).show()
+            } else {
+                showLocationMarker(map, current)
+                map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(current.latitude, current.longitude), 13.0))
+            }
+        }
+        return
+    }
+    runCatching {
+        manager.requestSingleUpdate(provider, object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                showLocationMarker(map, location)
+                map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(location.latitude, location.longitude), 13.0))
+            }
+        }, Looper.getMainLooper())
+    }.onFailure { Toast.makeText(context, "Standort nicht verfügbar", Toast.LENGTH_SHORT).show() }
+}
+
+private object TowerFileTransfer {
+    fun parse(fileName: String, input: String): List<Tower> {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        return when {
+            input.trimStart().startsWith("{") || input.trimStart().startsWith("[") -> parseJson(input)
+            ext == "kml" || input.contains("<kml", true) -> parseKml(input)
+            else -> parseCsv(input)
+        }
+    }
+
+    fun toCsv(towers: List<Tower>): String {
+        val header = listOf("name", "object_type", "marker_emoji", "height_m", "year", "structure", "material", "operator", "latitude", "longitude", "county", "municipality", "photos", "source", "source_url", "favorite", "visited", "interesting", "category", "custom_color", "is_custom", "osm_id", "notes")
+        return (listOf(header.joinToString(",")) + towers.map { tower ->
+            listOf(tower.name, tower.objectType, tower.markerEmoji, tower.heightMeters?.toString().orEmpty(), tower.constructionYear?.toString().orEmpty(), tower.structure, tower.material, tower.operator, tower.latitude.toString(), tower.longitude.toString(), tower.county, tower.municipality, tower.photoUris, tower.source, tower.sourceUrl, tower.favorite.toString(), tower.visited.toString(), tower.interesting.toString(), tower.category, tower.customColor?.toString().orEmpty(), tower.isCustom.toString(), tower.osmId?.toString().orEmpty(), tower.notes).joinToString(",", transform = ::csvField)
+        }).joinToString("\n")
+    }
+
+    fun toGeoJson(towers: List<Tower>): String = JSONObject().put("type", "FeatureCollection").put("features", org.json.JSONArray().apply {
+        towers.forEach { tower -> put(feature(tower)) }
+    }).toString(2)
+
+    fun toBackup(towers: List<Tower>): String = JSONObject().put("format", "towermap-bw-backup-v1").put("towers", org.json.JSONArray().apply {
+        towers.forEach { put(properties(it)) }
+    }).toString(2)
+
+    fun toKml(towers: List<Tower>): String = buildString {
+        append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document>")
+        towers.forEach { tower ->
+            append("<Placemark><name>").append(xmlEscape(tower.name)).append("</name><ExtendedData>")
+            mapOf(
+                "object_type" to tower.objectType, "marker_emoji" to tower.markerEmoji, "height_m" to tower.heightMeters?.toString().orEmpty(), "year" to tower.constructionYear?.toString().orEmpty(),
+                "structure" to tower.structure, "material" to tower.material, "operator" to tower.operator,
+                "county" to tower.county, "municipality" to tower.municipality, "photos" to tower.photoUris,
+                "source" to tower.source, "source_url" to tower.sourceUrl, "favorite" to tower.favorite.toString(),
+                "visited" to tower.visited.toString(), "interesting" to tower.interesting.toString(),
+                "category" to tower.category, "notes" to tower.notes, "is_custom" to tower.isCustom.toString(),
+                "custom_color" to tower.customColor?.toString().orEmpty(), "osm_id" to tower.osmId?.toString().orEmpty()
+            ).forEach { (key, value) ->
+                append("<Data name=\"").append(xmlEscape(key)).append("\"><value>").append(xmlEscape(value)).append("</value></Data>")
+            }
+            append("</ExtendedData><Point><coordinates>").append(tower.longitude).append(',').append(tower.latitude).append(",0</coordinates></Point></Placemark>")
+        }
+        append("</Document></kml>")
+    }
+
+    private fun parseCsv(input: String): List<Tower> {
+        val rows = parseCsvRows(input).filter { it.any(String::isNotBlank) }
+        if (rows.size < 2) return emptyList()
+        val header = rows.first().map { it.trim().lowercase() }
+        fun value(row: List<String>, key: String) = row.getOrNull(header.indexOf(key))?.trim().orEmpty()
+        return rows.drop(1).mapNotNull { row ->
+            val latitude = value(row, "latitude").toDoubleOrNull() ?: return@mapNotNull null
+            val longitude = value(row, "longitude").toDoubleOrNull() ?: return@mapNotNull null
+            if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return@mapNotNull null
+            Tower(
+                name = value(row, "name").ifBlank { "Unbenannter Turm" },
+                objectType = value(row, "object_type").ifBlank { "Turm" },
+                markerEmoji = value(row, "marker_emoji"),
+                heightMeters = value(row, "height_m").toDoubleOrNull(),
+                constructionYear = value(row, "year").toIntOrNull(),
+                structure = value(row, "structure"), material = value(row, "material"), operator = value(row, "operator"),
+                latitude = latitude, longitude = longitude, county = value(row, "county"), municipality = value(row, "municipality"),
+                photoUris = value(row, "photos"), source = value(row, "source").ifBlank { "CSV-Import" }, sourceUrl = value(row, "source_url"),
+                favorite = value(row, "favorite").toBoolean(), visited = value(row, "visited").toBoolean(), interesting = value(row, "interesting").toBoolean(),
+                category = value(row, "category"), customColor = value(row, "custom_color").toIntOrNull(),
+                isCustom = value(row, "is_custom").ifBlank { "true" }.toBoolean(), osmId = value(row, "osm_id").toLongOrNull(),
+                notes = value(row, "notes")
+            )
+        }
+    }
+
+    private fun parseJson(input: String): List<Tower> {
+        val root = JSONObject(input)
+        if (root.optString("format") == "towermap-bw-backup-v1") {
+            val array = root.optJSONArray("towers") ?: return emptyList()
+            return (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(::towerFromProperties) }
+        }
+        val features = root.optJSONArray("features") ?: return emptyList()
+        return (0 until features.length()).mapNotNull { index ->
+            val feature = features.optJSONObject(index) ?: return@mapNotNull null
+            val geometry = feature.optJSONObject("geometry") ?: return@mapNotNull null
+            val coordinates = geometry.optJSONArray("coordinates") ?: return@mapNotNull null
+            if (coordinates.length() < 2) return@mapNotNull null
+            val properties = feature.optJSONObject("properties") ?: JSONObject()
+            towerFromProperties(properties, coordinates.optDouble(0), coordinates.optDouble(1))
+        }
+    }
+
+    private fun parseKml(input: String): List<Tower> {
+        val parser = android.util.Xml.newPullParser()
+        parser.setInput(input.reader())
+        val towers = mutableListOf<Tower>()
+        var event = parser.eventType
+        var inPlacemark = false
+        var currentTag = ""
+        var dataName = ""
+        var name = ""
+        var coordinates: Pair<Double, Double>? = null
+        var properties = linkedMapOf<String, String>()
+        while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                org.xmlpull.v1.XmlPullParser.START_TAG -> {
+                    currentTag = parser.name
+                    if (currentTag == "Placemark") { inPlacemark = true; name = ""; coordinates = null; properties = linkedMapOf() }
+                    if (currentTag == "Data") dataName = parser.getAttributeValue(null, "name").orEmpty()
+                }
+                org.xmlpull.v1.XmlPullParser.TEXT -> if (inPlacemark) {
+                    val text = parser.text.trim()
+                    if (currentTag == "name") name = text
+                    if (currentTag == "value" && dataName.isNotBlank()) properties[dataName] = text
+                    if (currentTag == "coordinates") {
+                        val values = text.substringBefore(' ').split(',')
+                        if (values.size >= 2) coordinates = values[1].toDoubleOrNull()?.let { lat -> values[0].toDoubleOrNull()?.let { lon -> lat to lon } }
+                    }
+                }
+                org.xmlpull.v1.XmlPullParser.END_TAG -> when (parser.name) {
+                    "Data" -> dataName = ""
+                    "Placemark" -> {
+                        coordinates?.takeIf { (lat, lon) -> lat in -90.0..90.0 && lon in -180.0..180.0 }?.let { (lat, lon) ->
+                            towers.add(
+                                Tower(
+                                    name = name.ifBlank { "KML-Turm" },
+                                    objectType = properties["object_type"] ?: "Turm",
+                                    markerEmoji = properties["marker_emoji"].orEmpty(),
+                                    heightMeters = properties["height_m"]?.toDoubleOrNull(),
+                                    constructionYear = properties["year"]?.toIntOrNull(),
+                                    structure = properties["structure"].orEmpty(), material = properties["material"].orEmpty(),
+                                    operator = properties["operator"].orEmpty(), latitude = lat, longitude = lon,
+                                    county = properties["county"].orEmpty(), municipality = properties["municipality"].orEmpty(),
+                                    photoUris = properties["photos"].orEmpty(), source = properties["source"] ?: "KML-Import",
+                                    sourceUrl = properties["source_url"].orEmpty(), isCustom = properties["is_custom"]?.toBoolean() ?: true,
+                                    favorite = properties["favorite"]?.toBoolean() ?: false, visited = properties["visited"]?.toBoolean() ?: false,
+                                    interesting = properties["interesting"]?.toBoolean() ?: false, category = properties["category"].orEmpty(),
+                                    customColor = properties["custom_color"]?.toIntOrNull(), osmId = properties["osm_id"]?.toLongOrNull(), notes = properties["notes"].orEmpty()
+                                )
+                            )
+                        }
+                        inPlacemark = false
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return towers
+    }
+
+    private fun parseCsvRows(input: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        var row = mutableListOf<String>()
+        val field = StringBuilder()
+        var quoted = false
+        var index = 0
+        while (index < input.length) {
+            val char = input[index]
+            when {
+                char == '"' && quoted && input.getOrNull(index + 1) == '"' -> { field.append('"'); index++ }
+                char == '"' -> quoted = !quoted
+                char == ',' && !quoted -> { row.add(field.toString()); field.clear() }
+                (char == '\n' || char == '\r') && !quoted -> {
+                    row.add(field.toString()); field.clear(); rows.add(row); row = mutableListOf()
+                    if (char == '\r' && input.getOrNull(index + 1) == '\n') index++
+                }
+                else -> field.append(char)
+            }
+            index++
+        }
+        if (field.isNotEmpty() || row.isNotEmpty()) { row.add(field.toString()); rows.add(row) }
+        return rows
+    }
+
+    private fun feature(tower: Tower): JSONObject = JSONObject()
+        .put("type", "Feature")
+        .put("geometry", JSONObject().put("type", "Point").put("coordinates", org.json.JSONArray().put(tower.longitude).put(tower.latitude)))
+        .put("properties", properties(tower))
+
+    private fun properties(tower: Tower): JSONObject = JSONObject()
+        .put("name", tower.name).put("object_type", tower.objectType).put("marker_emoji", tower.markerEmoji).put("height_m", tower.heightMeters ?: JSONObject.NULL)
+        .put("year", tower.constructionYear ?: JSONObject.NULL).put("structure", tower.structure)
+        .put("material", tower.material).put("operator", tower.operator).put("latitude", tower.latitude)
+        .put("longitude", tower.longitude).put("county", tower.county).put("municipality", tower.municipality)
+        .put("photos", tower.photoUris).put("source", tower.source).put("source_url", tower.sourceUrl)
+        .put("favorite", tower.favorite).put("visited", tower.visited).put("interesting", tower.interesting)
+        .put("category", tower.category).put("custom_color", tower.customColor ?: JSONObject.NULL).put("notes", tower.notes)
+        .put("is_custom", tower.isCustom).put("osm_id", tower.osmId ?: JSONObject.NULL).put("deleted_at", tower.deletedAt ?: JSONObject.NULL)
+
+    private fun towerFromProperties(properties: JSONObject, longitude: Double? = null, latitude: Double? = null): Tower? {
+        val lat = latitude ?: properties.optDouble("latitude", Double.NaN)
+        val lon = longitude ?: properties.optDouble("longitude", Double.NaN)
+        if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+        return Tower(
+            name = properties.optString("name", "Unbenannter Turm"),
+            objectType = properties.optString("object_type", "Turm"),
+            markerEmoji = properties.optString("marker_emoji"),
+            heightMeters = properties.optDouble("height_m").takeIf { properties.has("height_m") && !properties.isNull("height_m") },
+            constructionYear = properties.optInt("year").takeIf { properties.has("year") && !properties.isNull("year") },
+            structure = properties.optString("structure"), material = properties.optString("material"), operator = properties.optString("operator"),
+            latitude = lat, longitude = lon, county = properties.optString("county"), municipality = properties.optString("municipality"),
+            photoUris = properties.optString("photos"), source = properties.optString("source", "Dateiimport"), sourceUrl = properties.optString("source_url"),
+            favorite = properties.optBoolean("favorite"), visited = properties.optBoolean("visited"), interesting = properties.optBoolean("interesting"),
+            category = properties.optString("category"), customColor = properties.optInt("custom_color").takeIf { properties.has("custom_color") && !properties.isNull("custom_color") },
+            notes = properties.optString("notes"), isCustom = properties.optBoolean("is_custom", true),
+            osmId = properties.optLong("osm_id").takeIf { properties.has("osm_id") && !properties.isNull("osm_id") },
+            deletedAt = properties.optLong("deleted_at").takeIf { properties.has("deleted_at") && !properties.isNull("deleted_at") }
+        )
+    }
+
+    private fun csvField(value: String): String = "\"${value.replace("\"", "\"\"")}\""
+    private fun xmlEscape(value: String): String = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+}
+
+private fun showLocationMarker(map: MapLibreMap, location: Location) {
+    map.getStyle { style ->
+        val point = Feature.fromGeometry(Point.fromLngLat(location.longitude, location.latitude))
+        val source = style.getSourceAs<GeoJsonSource>("user-location-source")
+        if (source == null) {
+            style.addSource(GeoJsonSource("user-location-source", point))
+            style.addLayer(
+                CircleLayer("user-location-layer", "user-location-source").withProperties(
+                    circleColor("#48C5F3"), circleRadius(8f), circleStrokeColor("#FFFFFF"), circleStrokeWidth(2f)
+                )
+            )
+        } else {
+            source.setGeoJson(point)
+        }
+    }
+}
