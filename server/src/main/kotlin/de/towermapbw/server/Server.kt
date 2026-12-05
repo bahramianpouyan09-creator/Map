@@ -182,8 +182,7 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
                                 existingUser != null &&
                                 existingUser.username.equals(username, ignoreCase = true) &&
                                 existingUser.email.equals(email, ignoreCase = true) &&
-                                !existingUser.verified &&
-                                BCrypt.checkpw(body.password, existingUser.passwordHash)
+                                !existingUser.verified
                             ) {
                                 try {
                                     sendCode(existingUser.id, email, "verify")
