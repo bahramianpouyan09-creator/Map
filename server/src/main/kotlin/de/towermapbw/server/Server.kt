@@ -19,6 +19,7 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import jakarta.mail.Authenticator
 import jakarta.mail.Message
+import jakarta.mail.MessagingException
 import jakarta.mail.PasswordAuthentication
 import jakarta.mail.Session
 import jakarta.mail.Transport
@@ -159,9 +160,24 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
                         call.respond(HttpStatusCode.BadRequest, ErrorResponse(invalid))
                         return@post
                     }
+                    val emailConfigurationError = emailConfigurationError()
+                    if (emailConfigurationError != null) {
+                        call.respond(HttpStatusCode.ServiceUnavailable, ErrorResponse(emailConfigurationError))
+                        return@post
+                    }
                     try {
                         val userId = createUser(username, email, body.password)
-                        sendCode(userId, email, "verify")
+                        try {
+                            sendCode(userId, email, "verify")
+                        } catch (error: MessagingException) {
+                            deleteUnverifiedUser(userId)
+                            call.application.environment.log.error("Could not send the account verification email.", error)
+                            call.respond(
+                                HttpStatusCode.ServiceUnavailable,
+                                ErrorResponse("The verification email could not be sent. Check the server SMTP settings and try again.")
+                            )
+                            return@post
+                        }
                         call.respond(HttpStatusCode.Accepted, MessageResponse("A verification code was sent to your email address."))
                     } catch (error: java.sql.SQLException) {
                         if (error.message.orEmpty().contains("UNIQUE", ignoreCase = true)) {
@@ -275,6 +291,19 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
         return null
     }
 
+    private fun emailConfigurationError(): String? {
+        if (config.getProperty("smtp.host").orEmpty().isBlank() ||
+            config.getProperty("smtp.from").orEmpty().isBlank()
+        ) {
+            return "Email verification is not configured. Set smtp.host and smtp.from in server.properties."
+        }
+        val port = config.getProperty("smtp.port", "587").toIntOrNull()
+        if (port == null || port !in 1..65535) {
+            return "The SMTP port is invalid. Set smtp.port to a value between 1 and 65535."
+        }
+        return null
+    }
+
     private fun createUser(username: String, email: String, password: String): Long =
         connect().use { connection ->
             connection.prepareStatement(
@@ -292,6 +321,15 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
                 }
             }
         }
+
+    private fun deleteUnverifiedUser(userId: Long) {
+        connect().use { connection ->
+            connection.prepareStatement("DELETE FROM users WHERE id=? AND verified=0").use { statement ->
+                statement.setLong(1, userId)
+                statement.executeUpdate()
+            }
+        }
+    }
 
     private fun findUser(identifier: String): UserRecord? =
         connect().use { connection ->
