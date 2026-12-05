@@ -3,6 +3,7 @@ package de.towermapbw.data
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.ColumnInfo
 
 val MARKER_EMOJIS = listOf("🗼", "📡", "⛰️", "🌉", "🏛️", "🏭", "🪖", "💧", "📍", "🎡")
 
@@ -35,8 +36,20 @@ data class Tower(
     val category: String = "",
     val customColor: Int? = null,
     val notes: String = "",
+    @ColumnInfo(defaultValue = "''") val customInfo: String = "",
     val updatedAt: Long = System.currentTimeMillis(),
     val deletedAt: Long? = null
+)
+
+@Entity(tableName = "object_type_definitions")
+data class ObjectTypeDefinition(
+    @PrimaryKey val name: String,
+    val heightEnabled: Boolean = false,
+    val customFieldNames: String = "",
+    @ColumnInfo(defaultValue = "'$DEFAULT_VISIBLE_OBJECT_TYPE_INFO_FIELDS'")
+    val visibleInfoFields: String = DEFAULT_VISIBLE_OBJECT_TYPE_INFO_FIELDS,
+    @ColumnInfo(defaultValue = "0")
+    val isDeleted: Boolean = false
 )
 
 @Entity(tableName = "tower_changes")

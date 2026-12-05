@@ -13,8 +13,8 @@ android {
         applicationId = "de.towermapbw"
         minSdk = 26
         targetSdk = 35
-            versionCode = 3
-            versionName = "1.2.0"
+        versionCode = 9
+        versionName = "1.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

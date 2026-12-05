@@ -39,34 +39,79 @@ class TowerDatabaseMigrationTest {
 
         val migrated = helper.runMigrationsAndValidate(
             TEST_DATABASE,
-                3,
+            6,
             true,
-                TowerDatabase.MIGRATION_1_2,
-                TowerDatabase.MIGRATION_2_3
+            TowerDatabase.MIGRATION_1_2,
+            TowerDatabase.MIGRATION_2_3,
+            TowerDatabase.MIGRATION_3_4,
+            TowerDatabase.MIGRATION_4_5,
+            TowerDatabase.MIGRATION_5_6
         )
-            migrated.query("SELECT id, name, objectType, markerEmoji, heightMeters, latitude, longitude, favorite, visited, category, notes FROM towers").use { cursor: Cursor ->
+        migrated.query("SELECT id, name, objectType, markerEmoji, heightMeters, latitude, longitude, favorite, visited, category, notes, customInfo FROM towers").use { cursor: Cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals(7L, cursor.getLong(0))
             assertEquals("Mein Aussichtspunkt", cursor.getString(1))
             assertEquals("Turm", cursor.getString(2))
-                assertEquals("", cursor.getString(3))
-                assertEquals(18.5, cursor.getDouble(4), 0.0)
-                assertEquals(48.123, cursor.getDouble(5), 0.0)
-                assertEquals(9.456, cursor.getDouble(6), 0.0)
-                assertEquals(1, cursor.getInt(7))
-                assertEquals(1, cursor.getInt(8))
-                assertEquals("Natur", cursor.getString(9))
-                assertEquals("Gespeicherte Notiz", cursor.getString(10))
+            assertEquals("", cursor.getString(3))
+            assertEquals(18.5, cursor.getDouble(4), 0.0)
+            assertEquals(48.123, cursor.getDouble(5), 0.0)
+            assertEquals(9.456, cursor.getDouble(6), 0.0)
+            assertEquals(1, cursor.getInt(7))
+            assertEquals(1, cursor.getInt(8))
+            assertEquals("Natur", cursor.getString(9))
+            assertEquals("Gespeicherte Notiz", cursor.getString(10))
+            assertEquals("", cursor.getString(11))
             assertTrue(!cursor.moveToNext())
         }
         migrated.query("SELECT COUNT(*) FROM tower_changes WHERE towerId = 7").use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals(1, cursor.getInt(0))
         }
+        migrated.execSQL(
+            "INSERT INTO object_type_definitions (name, heightEnabled, customFieldNames) VALUES ('Testtyp', 0, '')"
+        )
+        migrated.query("SELECT visibleInfoFields, isDeleted FROM object_type_definitions LIMIT 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(DEFAULT_VISIBLE_OBJECT_TYPE_INFO_FIELDS, cursor.getString(0))
+            assertEquals(0, cursor.getInt(1))
+        }
+        migrated.close()
+    }
+
+    @Test
+    fun migrationAddsDeletionFlagWithoutRemovingConfiguredObjectTypes() {
+        val helper = MigrationTestHelper(
+            InstrumentationRegistry.getInstrumentation(),
+            TowerDatabase::class.java,
+            emptyList(),
+            FrameworkSQLiteOpenHelperFactory()
+        )
+        helper.createDatabase(TEST_DATABASE_V5, 5).apply {
+            execSQL(
+                """INSERT INTO object_type_definitions (
+                    name, heightEnabled, customFieldNames, visibleInfoFields
+                ) VALUES ('Lost Place', 0, 'Zustand', 'municipality,notes')"""
+            )
+            close()
+        }
+
+        val migrated = helper.runMigrationsAndValidate(
+            TEST_DATABASE_V5,
+            6,
+            true,
+            TowerDatabase.MIGRATION_5_6
+        )
+        migrated.query("SELECT customFieldNames, visibleInfoFields, isDeleted FROM object_type_definitions WHERE name = 'Lost Place'").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("Zustand", cursor.getString(0))
+            assertEquals("municipality,notes", cursor.getString(1))
+            assertEquals(0, cursor.getInt(2))
+        }
         migrated.close()
     }
 
     private companion object {
         const val TEST_DATABASE = "tower-migration-test"
+        const val TEST_DATABASE_V5 = "tower-migration-v5-test"
     }
 }

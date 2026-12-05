@@ -14,5 +14,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TowerMapBW"
+rootProject.name = "SidequestMap"
 include(":app")
+include(":server")

@@ -1,4 +1,4 @@
-# TowerMap BW
+# Sidequest map
 
 Native Android app for mapping communication and broadcast towers in Baden-Wuerttemberg, with support for other user-defined map objects. The project uses Kotlin, Jetpack Compose, Material 3, Room and MapLibre.
 
@@ -7,12 +7,15 @@ Native Android app for mapping communication and broadcast towers in Baden-Wuert
 - MapLibre map styles: OpenFreeMap street and dark maps, Esri satellite imagery, Esri hybrid reference overlay and OpenTopoMap terrain.
 - Map marker clustering, height-based marker colors or selectable emoji markers, map search, compass, GPS camera centering and two-point distance measurement.
 - OSM Overpass synchronization for mapped communication, mobile-phone, radio and television tower features inside the Baden-Wuerttemberg administrative area. Features tagged as power infrastructure are excluded. Objects with no mapped height remain height-unknown; no heights are inferred.
+- Automatic mountain-peak loading is currently disabled. Previously saved peak entries are retained in storage and backups, but hidden from the map, lists (including trash), statistics and object-type selection.
 - Room persistence for own towers, metadata, saved photo URIs, custom categories/colors/emoji markers/notes, favorites, visited/interesting status, soft deletion and change history.
+- Object-type management from the logo menu: configure which standard details appear per type, toggle height, and add, rename or remove custom fields. Long-press an object type to permanently delete it and all its objects. Custom fields are shown while editing and in object details. Height filters are shown only for height-enabled types.
 - Tower details, OSM source links, navigation intents, sharing, name/location duplicate warnings, statistics and height comparison.
-- User-created objects such as viewpoints, landmarks, bridges, bunkers and industrial sites, plus a free-form object type; existing Room databases migrate without deleting saved entries.
-- Custom TowerMap BW launcher icon and in-app brand mark.
+- User-created objects such as viewpoints, landmarks, bridges, bunkers and industrial sites, plus managed custom object types such as Lost Place; existing Room databases migrate without deleting saved entries.
+- Custom Sidequest map launcher icon and in-app brand mark.
 - CSV, GeoJSON, KML import/export and JSON backup export/import through Android's document picker.
 - Dark and light appearance.
+- Settings screen for map-data refresh, EMF information, trash and file import/export actions previously in the overflow menu; account registration/login with email verification and a circular, locally selected profile picture.
 
 JSON backups contain tower metadata, status, soft-delete markers and stored photo URI strings. They do not embed image bytes or the separate change-history table; photo URI grants can also be device-specific.
 
@@ -28,9 +31,17 @@ No verified, machine-readable public EMF measurement feed has been configured. T
 
 Tower records and user metadata are persisted locally and remain available offline. Basemap tiles are not packaged or downloaded as offline regions; offline map coverage is limited to tiles already cached by MapLibre. A complete offline tile-pack manager and a verified EMF provider are not included.
 
+## Local account server (in development)
+
+The `server` Gradle module provides a LAN-only HTTPS account API with email verification, password reset, BCrypt password hashes, expiring sessions and per-account versioned JSON storage. The Android app has the server address and certificate pin preconfigured in `AccountConfig`; account forms do not ask for connection settings. Only account details and the email confirmation code are entered. Session tokens are encrypted with Android Keystore.
+
+Run `server\start-server.ps1` in PowerShell to create the local TLS certificate and start the server. Configure SMTP in the generated `server.properties` first. The server prints its private-network URL and certificate fingerprint; these must match `AccountConfig` in the app. The current preset is `https://192.168.178.24:9443`. Keep the port private to the home network and do not forward it through the router. If the router changes the laptop's IP address or the TLS certificate is regenerated, update `AccountConfig` and rebuild the app.
+
+Account authentication is connected, but local Room data, settings and photos are **not yet synchronized** with the server or isolated by account on the device. The profile picture is local only. Do not treat signing in as a backup of map data; existing app data remains on the device.
+
 ## Updates and saved data
 
-The app keeps the same application ID and Room database filename between releases. Version 1.2.0 increases the Android version code and migrates schemas 1 to 3, adding object type and emoji marker columns with defaults; existing places, notes, favorites, photo references and change history are retained. The app does not enable destructive database migration fallback. The migration test seeds a schema-1 database and checks that its saved place and history survive. Export a JSON backup before reinstalling, changing signing keys or moving to another device.
+App version 1.8.0 keeps the same application ID and Room database filename for updates. Room schemas migrate additively through version 6, including custom object information, configurable object-type details and object-type deletion markers; existing places, notes, favorites, photo references and change history are retained. The app does not enable destructive database migration fallback. The migration test seeds a schema-1 database and checks that its saved place and history survive. JSON backups include custom object fields and configured object types. Export a backup before reinstalling, changing signing keys or moving to another device.
 
 ## Build in Android Studio
 
@@ -39,13 +50,13 @@ Requirements: Android Studio, JDK 17, Android SDK Platform 35, and internet acce
 1. Open this folder in Android Studio and sync the Gradle project. The included wrapper downloads Gradle 8.9 automatically.
 2. Run the `app` configuration on an Android 8.0+ device or emulator. Allow location access to use GPS centering.
 
-The installable, debug-signed APK is included at `TowerMapBW-debug.apk`. To rebuild it:
+The installable, debug-signed APK is included at `SidequestMap-debug.apk`. To rebuild it:
 
 ```powershell
 .\gradlew.bat assembleDebug
 ```
 
-Gradle writes the APK to `app/build/outputs/apk/debug/app-debug.apk`. With a connected device and USB debugging enabled, install with `adb install -r TowerMapBW-debug.apk`.
+Gradle writes the APK to `app/build/outputs/apk/debug/app-debug.apk`. With a connected device and USB debugging enabled, install with `adb install -r SidequestMap-debug.apk`.
 
 ## Release APK
 

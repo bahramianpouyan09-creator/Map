@@ -11,12 +11,12 @@ import java.util.concurrent.TimeUnit
 
 class OsmTowerSource {
     private val client = OkHttpClient.Builder()
-        .callTimeout(90, TimeUnit.SECONDS)
+        .callTimeout(60, TimeUnit.SECONDS)
         .build()
 
     suspend fun fetchBadenWuerttemberg(): List<Tower> = withContext(Dispatchers.IO) {
         val query = """
-            [out:json][timeout:75];
+            [out:json][timeout:170];
                         area["boundary"="administrative"]["admin_level"="4"]["name"="Baden-Württemberg"]->.bw;
             (
                             node["man_made"="tower"]["tower:type"~"^(communication|radio|television)$"](area.bw);
@@ -36,7 +36,7 @@ class OsmTowerSource {
         val body = query.toRequestBody("text/plain; charset=utf-8".toMediaType())
         val request = Request.Builder()
             .url("https://overpass-api.de/api/interpreter")
-            .header("User-Agent", "TowerMapBW/1.0 (Android; OpenStreetMap data client)")
+            .header("User-Agent", "SidequestMap/1.0 (Android; OpenStreetMap data client)")
             .post(body)
             .build()
         client.newCall(request).execute().use { response ->
@@ -59,14 +59,15 @@ class OsmTowerSource {
                     val towerType = tags.optString("tower:type")
                         .ifBlank { tags.optString("communication") }
                         .ifBlank { "Kommunikation" }
-                    val name = tags.optString("name").ifBlank { "Unbenanntes OSM-Objekt $id" }
+                    val name = tags.optString("name")
+                        .ifBlank { "Unbenanntes OSM-Objekt $id" }
                     add(
                         Tower(
                             osmId = id,
                             name = name,
                             objectType = "Sendeturm",
                             markerEmoji = "📡",
-                            heightMeters = parseHeight(tags.optString("height")),
+                            heightMeters = parseHeight(tags.optString("ele").ifBlank { tags.optString("height") }),
                             constructionYear = tags.optString("start_date").take(4).toIntOrNull(),
                             structure = towerType.replace('_', ' '),
                             material = tags.optString("material"),
@@ -75,6 +76,7 @@ class OsmTowerSource {
                             longitude = lon,
                             county = tags.optString("addr:county").ifBlank { tags.optString("is_in:county") },
                             municipality = tags.optString("addr:city").ifBlank { tags.optString("addr:town") },
+                            category = "",
                             photoUris = listOf("image", "wikimedia_commons")
                                 .mapNotNull { tags.optString(it).takeIf(String::isNotBlank) }
                                 .joinToString("\n"),
@@ -95,4 +97,5 @@ class OsmTowerSource {
             amount * 0.3048
         } else amount
     }
+
 }

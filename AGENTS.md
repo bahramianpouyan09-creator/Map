@@ -1,10 +1,10 @@
-# TowerMap BW: Entwickler- und KI-Übergabe
+# Sidequest map: Entwickler- und KI-Übergabe
 
 Dieses Dokument beschreibt den aktuellen Projektstand und die Regeln für sichere Weiterarbeit. Vor Änderungen zuerst die betroffenen Dateien und `README.md` lesen; diese Übersicht ist eine Orientierung, kein Ersatz für den Quellcode.
 
 ## Projektüberblick
 
-TowerMap BW ist eine native Android-App in Kotlin mit Jetpack Compose, Material 3, Room und MapLibre. Die App zeigt Kommunikations-/Rundfunktürme aus OpenStreetMap und erlaubt eigene Kartenobjekte, etwa Aussichtspunkte, Brücken, Denkmäler, Bunker oder frei benannte Typen. Es gibt keine Beispieldaten.
+Sidequest map ist eine native Android-App in Kotlin mit Jetpack Compose, Material 3, Room und MapLibre. Die App zeigt Kommunikations-/Rundfunktürme aus OpenStreetMap und erlaubt eigene Kartenobjekte, etwa Aussichtspunkte, Brücken, Denkmäler, Bunker oder frei benannte Typen. Es gibt keine Beispieldaten.
 
 Zentrale Datenflusskette:
 
@@ -26,35 +26,37 @@ MainActivity / Compose UI
 - `gradlew`, `gradlew.bat`: projektlokale Gradle-Wrapper-Startdateien. Bevorzugt diese statt eines global installierten Gradle verwenden.
 - `gradle/wrapper/gradle-wrapper.jar`: Wrapper-Laufzeit.
 - `gradle/wrapper/gradle-wrapper.properties`: pinnt Gradle 8.9; nicht unabhängig vom Android-Gradle-Plugin aktualisieren.
+- `server/`: eigenständiges Kotlin/JVM-LAN-Backend. Laufzeitdaten, SQLite-Datei, TLS-Schlüssel und SMTP-Geheimnisse liegen außerhalb des Repositories im Desktop-Ordner `server von sidequest map`.
 - `local.properties`: lokaler Android-SDK-Pfad. Maschinenabhängig und von Git ignoriert; niemals einen fremden absoluten SDK-Pfad in gemeinsame Doku oder Quellcode übernehmen.
 - `.gitignore`: schließt lokale SDK-Angaben, IDE-Dateien, Keystores und Build-Outputs aus.
 - `.vscode/tasks.json`: portable VS-Code-Aufgabe für Android-Testkompilierung, Unit-Tests und Debug-APK-Build. Vor Bearbeitung den aktuellen Inhalt lesen.
 - `README.md`: Nutzer-/Android-Studio-Anleitung, Datenquellen, Attribution, Einschränkungen und Release-Build.
 - `AGENTS.md`: diese KI-/Entwicklerübergabe.
-- `TowerMapBW-debug.apk`: installierbares, debug-signiertes Lieferartefakt. Nach einem neuen Build manuell aus `app/build/outputs/apk/debug/app-debug.apk` aktualisieren.
+- `SidequestMap-debug.apk`: installierbares, debug-signiertes Lieferartefakt. Nach einem neuen Build manuell aus `app/build/outputs/apk/debug/app-debug.apk` aktualisieren.
 - `.gradle/`, `.kotlin/`: lokale Build-/Compiler-Caches, generiert und nicht manuell bearbeiten.
 
 ### Android-App
 
 - `app/build.gradle.kts`: Android-Konfiguration, `applicationId = de.towermapbw`, `versionCode`/`versionName`, SDK-Versionen, Abhängigkeiten, Room-KSP-Konfiguration und Test-Runner. Für jedes veröffentlichte Android-Update `versionCode` erhöhen. Der Datenbankname und die App-ID müssen für Updates stabil bleiben.
 - `app/src/main/AndroidManifest.xml`: Start-Activity, Internet- und Standortberechtigungen, App-Name und Launcher-Icon.
-- `app/src/main/java/de/towermapbw/MainActivity.kt`: App-Einstieg und derzeitige Compose-Hauptoberfläche. Enthält Navigation/Drawer, Screen-State, Suche/Filter, Import-/Export-Launcher, Dialoge, Standort-/Distanz-Aktionen, Statistiken und `TowerFileTransfer` für CSV/GeoJSON/KML/JSON. Änderungen an Importfeldern müssen in Parser **und** Serializer erfolgen.
-- `app/src/main/java/de/towermapbw/data/Tower.kt`: Room-Entity `Tower`, Änderungsverlauf-Entity `TowerChange`, auswählbare `MARKER_EMOJIS` und stabile Emoji-Image-ID-Funktion. Neue persistierte Felder brauchen eine Room-Migration und müssen in passenden Dateiübertragungen berücksichtigt werden.
-- `app/src/main/java/de/towermapbw/data/TowerDatabase.kt`: DAO-Abfragen, Tabellen und Migrationen. Aktuelle DB-Version ist 3. `MIGRATION_1_2` fügt `objectType` hinzu; `MIGRATION_2_3` fügt `markerEmoji` mit leerem Standardwert hinzu. **Keine destructive migration und kein `fallbackToDestructiveMigration` hinzufügen:** das würde gespeicherte Orte löschen.
+- `app/src/main/java/de/towermapbw/MainActivity.kt`: App-Einstieg und derzeitige Compose-Hauptoberfläche. Enthält Navigation/Drawer, Einstellungen, Konto-/Profilnavigation, Screen-State, Suche/Filter, Import-/Export-Launcher, Dialoge, Standort-/Distanz-Aktionen, Statistiken und `TowerFileTransfer` für CSV/GeoJSON/KML/JSON. Änderungen an Importfeldern müssen in Parser **und** Serializer erfolgen.
+- `app/src/main/java/de/towermapbw/AccountClient.kt` und `AccountScreens.kt`: TLS-gepinnte Anmeldung/Registrierung, E-Mail-Code, Passwort-Reset, lokal verschlüsseltes Sitzungstoken und lokal ausgewähltes Profilbild. Kartendaten-Synchronisierung und Datenbanktrennung pro Konto sind noch nicht implementiert.
+- `app/src/main/java/de/towermapbw/data/Tower.kt`: Room-Entity `Tower`, `ObjectTypeDefinition`, Änderungsverlauf-Entity `TowerChange`, auswählbare `MARKER_EMOJIS` und stabile Emoji-Image-ID-Funktion. Neue persistierte Felder brauchen eine Room-Migration und müssen in passenden Dateiübertragungen berücksichtigt werden.
+- `app/src/main/java/de/towermapbw/data/TowerDatabase.kt`: DAO-Abfragen, Tabellen und Migrationen. Aktuelle DB-Version ist 6. `MIGRATION_1_2` fügt `objectType` hinzu; `MIGRATION_2_3` fügt `markerEmoji` hinzu; `MIGRATION_3_4` ergänzt `customInfo` und die Tabelle für Objektart-Definitionen; `MIGRATION_4_5` ergänzt konfigurierbare Detailfelder; `MIGRATION_5_6` ergänzt den Löschstatus für Objektarten. **Keine destructive migration und kein `fallbackToDestructiveMigration` hinzufügen:** das würde gespeicherte Orte löschen.
 - `app/src/main/java/de/towermapbw/data/TowerRepository.kt`: zentrale Persistenz- und Änderungsverlaufslogik, Soft-Delete/Wiederherstellung, Duplikatnähe sowie OSM-Synchronisierung. OSM-Refresh soll lokale Favoriten, Besuchsstatus, Notizen, Emoji/Farbe und Soft-Delete erhalten; bestehende Datensätze anhand der OSM-ID aktualisieren statt duplizieren.
-- `app/src/main/java/de/towermapbw/data/OsmTowerSource.kt`: Overpass-Abfrage für das administrative Gebiet Baden-Württemberg, Parsing von Tags/Koordinaten/Höhe und OSM-Quelllink. Strominfrastruktur wird ausgeschlossen; fehlende Werte bleiben unbekannt. Keine Daten erfinden.
+- `app/src/main/java/de/towermapbw/data/OsmTowerSource.kt`: Overpass-Abfrage für Kommunikationstürme im administrativen Gebiet Baden-Württemberg, Parsing von Tags/Koordinaten/Höhe und OSM-Quelllink. Strominfrastruktur wird ausgeschlossen; fehlende Werte bleiben unbekannt. Gipfelabfragen sind vorübergehend entfernt. Keine Daten erfinden.
 - `app/src/main/java/de/towermapbw/map/MapStyle.kt`: Straßen-/Dunkelstile über OpenFreeMap sowie Satellit, Hybrid und Gelände als Raster-Styles. Quellen/Attribution und URL-Templates hier pflegen.
 - `app/src/main/java/de/towermapbw/map/TowerMapView.kt`: MapLibre `MapView` in Compose, Lifecycle-Weitergabe, GeoJSON-Quelle, Clustering, Kreis-/Emoji-Layer, Klickabfrage und Emoji-Bitmap-Erzeugung. MapLibre-eigener Kompass bleibt ausgeschaltet, weil der App-eigene Nord-Button das übernimmt.
 - `app/src/main/java/de/towermapbw/ui/TowerTheme.kt`: Dark-/Light-Color-Schemes, Typografie und Höhenfarbskala. Markerfarben bleiben der Fallback, wenn kein Emoji ausgewählt ist.
 - `app/src/main/res/drawable/ic_towermap_logo.xml`: Vektorlogo für Kopfzeile und Launcher.
 - `app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml`: Adaptive-Launcher-Icon-Ressource.
 - `app/src/main/res/values/colors.xml`: Launcher-Hintergrundfarbe.
-- `app/schemas/de.towermapbw.data.TowerDatabase/1.json`, `2.json`, `3.json`: von Room generierte Schema-Snapshots. Nicht von Hand bearbeiten; durch KSP bei Schemaänderungen aktualisieren lassen.
+- `app/schemas/de.towermapbw.data.TowerDatabase/1.json` bis `6.json`: von Room generierte Schema-Snapshots. Nicht von Hand bearbeiten; durch KSP bei Schemaänderungen aktualisieren lassen.
 
 ### Tests
 
 - `app/src/test/java/de/towermapbw/ui/TowerThemeTest.kt`: JVM-Unit-Test für die geforderten Höhenfarbgrenzen.
-- `app/src/androidTest/java/de/towermapbw/data/TowerDatabaseMigrationTest.kt`: Instrumentierungstest, der eine DB aus Schema 1 mit gespeichertem Ort und Verlauf anlegt und die Daten nach Migration bis Schema 3 prüft. Er braucht einen Emulator oder ein verbundenes Android-Gerät zum Ausführen.
+- `app/src/androidTest/java/de/towermapbw/data/TowerDatabaseMigrationTest.kt`: Instrumentierungstest, der Migrationen bis Schema 6 und den Erhalt gespeicherter Objektart-Definitionen prüft. Er braucht einen Emulator oder ein verbundenes Android-Gerät zum Ausführen.
 
 ### Generierte App-Dateien
 
@@ -62,11 +64,14 @@ MainActivity / Compose UI
 - `app/build/outputs/apk/debug/app-debug.apk`: frisch gebautes Debug-APK.
 - `app/build/test-results/testDebugUnitTest/`: Unit-Testberichte.
 - `app/build/outputs/`: weitere generierte APK- und Build-Metadaten.
+- `server/src/main/kotlin/de/towermapbw/server/Server.kt`: HTTPS-Account-API und dateibasierte SMTP-Konfiguration. Der Android-Client ist noch nicht angebunden; keine Konto- oder Sync-Funktion in der App behaupten, bis Login, Datenisolation und Datenabgleich umgesetzt sind.
 
 ## Wichtige Verhaltensregeln
 
 - Datenbankdatei ist `tower-map-bw.db`; `applicationId` ist `de.towermapbw`. Eine Umbenennung wäre ein Datenumzug und kein kosmetischer Rename.
 - Schemaänderungen immer additiv migrieren, Schema-Version erhöhen, Migrationstest anpassen und `TowerDatabase.MIGRATION_*` beim Builder registrieren.
+- Objektart-Definitionen steuern Höhenfeld/-filter, sichtbare Standard-Detailfelder und benutzerdefinierte Textfelder. Werte liegen pro Objekt in `Tower.customInfo`; Änderungen an diesen Feldern sind in CSV, GeoJSON, KML und JSON-Backup konsistent zu halten.
+- Gelöschte Objektarten bleiben als Tombstones in `object_type_definitions`, damit eingebaute Kategorien nicht wieder in der Auswahl oder beim OSM-Sync erscheinen. JSON-Backups müssen diesen Löschstatus erhalten.
 - Marker-Emoji muss in `MARKER_EMOJIS` stehen, damit `TowerMapView` das Bild registriert. `markerEmojiImageId()` erzeugt die Layer-ID; unzulässige/leere Werte bleiben Farbmarker.
 - Wenn ein `Tower`-Feld ergänzt wird, mindestens prüfen: OSM-Refresh-Merge, CSV-Export/-Import, GeoJSON/Backup-Properties, KML-ExtendedData, Migrationstest und Detail-/Editor-UI.
 - OSM-/MapLibre-Kartenquellen brauchen Internet. Room-Daten bleiben lokal verfügbar; vollständiges Herunterladen von Offline-Kartenkacheln ist nicht implementiert.

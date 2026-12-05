@@ -46,6 +46,7 @@ import de.towermapbw.data.markerEmojiImageId
 import de.towermapbw.ui.heightColor
 
 private const val SOURCE_ID = "tower-source"
+private const val EMOJI_SOURCE_ID = "tower-emoji-source"
 private const val TOWER_LAYER_ID = "tower-circles"
 private const val EMOJI_LAYER_ID = "tower-emojis"
 private const val CLUSTER_LAYER_ID = "tower-clusters"
@@ -135,13 +136,23 @@ private fun setStyle(context: Context, map: MapLibreMap, mapStyle: MapStyle, tow
         MARKER_EMOJIS.forEach { emoji ->
             style.addImage(markerEmojiImageId(emoji), renderEmoji(context, emoji))
         }
-        val features = towers.map(::toFeature)
+        val unmarkedFeatures = towers
+            .filter { it.markerEmoji !in MARKER_EMOJIS }
+            .map(::toFeature)
+        val emojiFeatures = towers
+            .filter { it.markerEmoji in MARKER_EMOJIS }
+            .map(::toFeature)
         val source = GeoJsonSource(
             SOURCE_ID,
-            FeatureCollection.fromFeatures(features),
-            GeoJsonOptions().withCluster(true).withClusterRadius(48).withClusterMaxZoom(14)
+            FeatureCollection.fromFeatures(unmarkedFeatures),
+            GeoJsonOptions().withCluster(true).withClusterRadius(36).withClusterMaxZoom(12)
+        )
+        val emojiSource = GeoJsonSource(
+            EMOJI_SOURCE_ID,
+            FeatureCollection.fromFeatures(emojiFeatures)
         )
         style.addSource(source)
+        style.addSource(emojiSource)
         style.addLayer(
             CircleLayer(CLUSTER_LAYER_ID, SOURCE_ID).withFilter(Expression.has("point_count")).withProperties(
                 circleColor("#10B8CE"), circleRadius(18f), circleStrokeColor("#071017"), circleStrokeWidth(2f)
@@ -160,11 +171,11 @@ private fun setStyle(context: Context, map: MapLibreMap, mapStyle: MapStyle, tow
             )
         )
         style.addLayer(
-            SymbolLayer(EMOJI_LAYER_ID, SOURCE_ID).withFilter(
-                Expression.all(Expression.not(Expression.has("point_count")), Expression.has("marker_icon"))
+            SymbolLayer(EMOJI_LAYER_ID, EMOJI_SOURCE_ID).withFilter(
+                Expression.has("marker_icon")
             ).withProperties(
                 iconImage(Expression.get("marker_icon")),
-                iconSize(0.78f),
+                iconSize(1.15f),
                 iconAllowOverlap(true),
                 iconIgnorePlacement(true)
             )
@@ -174,7 +185,16 @@ private fun setStyle(context: Context, map: MapLibreMap, mapStyle: MapStyle, tow
 
 private fun updateSource(map: MapLibreMap, towers: List<Tower>) {
     map.getStyle { style ->
-        style.getSourceAs<GeoJsonSource>(SOURCE_ID)?.setGeoJson(FeatureCollection.fromFeatures(towers.map(::toFeature)))
+        style.getSourceAs<GeoJsonSource>(SOURCE_ID)?.setGeoJson(
+            FeatureCollection.fromFeatures(
+                towers.filter { it.markerEmoji !in MARKER_EMOJIS }.map(::toFeature)
+            )
+        )
+        style.getSourceAs<GeoJsonSource>(EMOJI_SOURCE_ID)?.setGeoJson(
+            FeatureCollection.fromFeatures(
+                towers.filter { it.markerEmoji in MARKER_EMOJIS }.map(::toFeature)
+            )
+        )
     }
 }
 

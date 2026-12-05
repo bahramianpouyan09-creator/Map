@@ -1,6 +1,8 @@
 package de.towermapbw.data
 
 import kotlinx.coroutines.flow.Flow
+import org.json.JSONException
+import org.json.JSONObject
 
 class TowerRepository(
     private val dao: TowerDao,
@@ -9,9 +11,39 @@ class TowerRepository(
     fun observeTowers(): Flow<List<Tower>> = dao.observeActive()
     fun observeTrash(): Flow<List<Tower>> = dao.observeTrash()
     fun observeCount(): Flow<Int> = dao.observeActiveCount()
+    fun observeObjectTypes(): Flow<List<ObjectTypeDefinition>> = dao.observeObjectTypes()
     suspend fun getAll(): List<Tower> = dao.getAll()
+    suspend fun saveObjectType(
+        definition: ObjectTypeDefinition,
+        renamedFields: Map<String, String> = emptyMap()
+    ) {
+        if (renamedFields.isNotEmpty()) {
+            dao.getByObjectType(definition.name).forEach { tower ->
+                if (tower.customInfo.isBlank()) return@forEach
+                val info = try {
+                    JSONObject(tower.customInfo)
+                } catch (error: JSONException) {
+                    android.util.Log.w("SidequestMap", "Stored custom object information is invalid", error)
+                    return@forEach
+                }
+                val valuesToRename = renamedFields.mapNotNull { (oldName, newName) ->
+                    if (info.has(oldName)) oldName to (newName to info.get(oldName)) else null
+                }
+                valuesToRename.forEach { (oldName, _) -> info.remove(oldName) }
+                valuesToRename.forEach { (_, renamedValue) ->
+                    val (newName, value) = renamedValue
+                    if (!info.has(newName)) info.put(newName, value)
+                }
+                if (valuesToRename.isNotEmpty()) dao.upsert(tower.copy(customInfo = info.toString()))
+            }
+        }
+        dao.upsertObjectType(definition)
+    }
+
+    suspend fun permanentlyDeleteObjectType(name: String) = dao.permanentlyDeleteObjectType(name)
 
     suspend fun save(tower: Tower): Long {
+        restoreDeletedObjectType(tower.objectType)
         val savedId = dao.upsert(tower.copy(updatedAt = System.currentTimeMillis()))
         dao.addChange(
             TowerChange(
@@ -24,6 +56,7 @@ class TowerRepository(
     }
 
     suspend fun saveImported(tower: Tower): Long {
+        restoreDeletedObjectType(tower.objectType)
         val existing = tower.osmId?.let { dao.getByOsmId(it) }
         val imported = if (existing == null) tower else tower.copy(id = existing.id, deletedAt = existing.deletedAt)
         val savedId = dao.upsert(imported)
@@ -52,7 +85,9 @@ class TowerRepository(
 
     suspend fun syncOpenStreetMap(): Int {
         val incoming = osmSource.fetchBadenWuerttemberg()
+        val deletedTypes = dao.getDeletedObjectTypeNames().toSet()
         incoming.forEach { fresh ->
+            if (fresh.objectType in deletedTypes) return@forEach
             val existing = dao.getByOsmId(fresh.osmId ?: return@forEach)
             dao.upsert(
                 if (existing == null) fresh else fresh.copy(
@@ -63,10 +98,17 @@ class TowerRepository(
                     category = existing.category,
                     customColor = existing.customColor,
                     notes = existing.notes,
+                    customInfo = existing.customInfo,
                     deletedAt = existing.deletedAt
                 )
             )
         }
         return incoming.size
+    }
+
+    private suspend fun restoreDeletedObjectType(name: String) {
+        dao.getObjectType(name)
+            ?.takeIf { it.isDeleted }
+            ?.let { dao.upsertObjectType(it.copy(isDeleted = false)) }
     }
 }

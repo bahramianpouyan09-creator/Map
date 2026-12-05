@@ -2,7 +2,7 @@
 	"version": "2.0.0",
 	"tasks": [
 		{
-			"label": "TowerMap BW: tests and debug APK",
+			"label": "Sidequest map: tests and debug APK",
 			"type": "shell",
 			"command": "${workspaceFolder}\\gradlew.bat",
 			"args": [

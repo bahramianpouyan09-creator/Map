@@ -52,7 +52,7 @@ private val TowerTypography = Typography(
 )
 
 @Composable
-fun TowerMapTheme(dark: Boolean, content: @Composable () -> Unit) {
+fun SidequestMapTheme(dark: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if (dark) NightScheme else DayScheme, typography = TowerTypography, content = content)
 }
 
