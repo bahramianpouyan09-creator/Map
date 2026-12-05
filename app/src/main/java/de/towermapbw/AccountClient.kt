@@ -105,13 +105,30 @@ class AccountApi(serverUrl: String, certificatePin: String) {
         post("/api/v1/auth/logout", JSONObject(), token)
     }
 
+    suspend fun getAccountBackup(token: String) = get("/api/v1/sync", token)
+
+    suspend fun saveAccountBackup(token: String, expectedRevision: Long, state: String) =
+        post(
+            "/api/v1/sync",
+            JSONObject().put("expectedRevision", expectedRevision).put("state", state),
+            token
+        )
+
     private suspend fun post(path: String, payload: JSONObject, bearerToken: String? = null): JSONObject =
+        request(path, payload, bearerToken)
+
+    private suspend fun get(path: String, bearerToken: String): JSONObject =
+        request(path, null, bearerToken)
+
+    private suspend fun request(path: String, payload: JSONObject?, bearerToken: String?): JSONObject =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val builder = Request.Builder()
-                .url(baseUrl + path)
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            val builder = Request.Builder().url(baseUrl + path)
             if (bearerToken != null) builder.header("Authorization", "Bearer $bearerToken")
-            val request = builder.build()
+            val request = if (payload == null) {
+                builder.get().build()
+            } else {
+                builder.post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+            }
             client.newCall(request).execute().use { response ->
                 val text = response.body?.string().orEmpty()
                 val result = try {

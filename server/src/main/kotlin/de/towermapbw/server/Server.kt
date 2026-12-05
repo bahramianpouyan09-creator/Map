@@ -27,13 +27,18 @@ import jakarta.mail.internet.InternetAddress
 import jakarta.mail.internet.MimeMessage
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.mindrot.jbcrypt.BCrypt
 import java.io.FileInputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -452,6 +457,7 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
     }
 
     private fun createSession(user: UserRecord): SessionResponse {
+        writeAccountMetadata(user)
         val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(random::nextBytes))
         connect().use { connection ->
             connection.prepareStatement("INSERT INTO sessions(tokenHash,userId,expiresAt) VALUES(?,?,?)").use {
@@ -464,8 +470,8 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
         return SessionResponse(token, user.username, user.email)
     }
 
-    private fun saveState(userId: Long, expectedRevision: Long, state: String): Long? =
-        connect().use { connection ->
+    private fun saveState(userId: Long, expectedRevision: Long, state: String): Long? {
+        val revision = connect().use { connection ->
             connection.autoCommit = false
             try {
                 val currentRevision = connection.prepareStatement("SELECT revision FROM user_state WHERE userId=?").use {
@@ -496,6 +502,55 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
                 connection.autoCommit = true
             }
         }
+        val user = findUserById(userId) ?: error("Account was not found while saving its backup.")
+        writeAccountMetadata(user)
+        writeBackup(user, revision, state)
+        return revision
+    }
+
+    private fun writeAccountMetadata(user: UserRecord) {
+        val content = buildJsonObject {
+            put("format", JsonPrimitive("sidequest-account-v1"))
+            put("user_id", JsonPrimitive(user.id))
+            put("username", JsonPrimitive(user.username))
+            put("email", JsonPrimitive(user.email))
+        }
+        writeUserFile(user.id, "account.json", content.toString())
+    }
+
+    private fun writeBackup(user: UserRecord, revision: Long, state: String) {
+        val content = buildJsonObject {
+            put("format", JsonPrimitive("sidequest-account-backup-v1"))
+            put("revision", JsonPrimitive(revision))
+            put("saved_at", JsonPrimitive(Instant.ofEpochMilli(now()).toString()))
+            put(
+                "account",
+                buildJsonObject {
+                    put("username", JsonPrimitive(user.username))
+                    put("email", JsonPrimitive(user.email))
+                }
+            )
+            put("data", json.parseToJsonElement(state))
+        }
+        writeUserFile(user.id, "backup.json", content.toString())
+    }
+
+    private fun writeUserFile(userId: Long, fileName: String, content: String) {
+        val userDirectory = dataDir.resolve("users").resolve(userId.toString())
+        Files.createDirectories(userDirectory)
+        val target = userDirectory.resolve(fileName)
+        val temporary = userDirectory.resolve("$fileName.tmp")
+        try {
+            Files.writeString(temporary, content, StandardCharsets.UTF_8)
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+    }
 
     private fun loadState(userId: Long): SyncStateResponse =
         connect().use { connection ->

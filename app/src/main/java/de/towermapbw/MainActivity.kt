@@ -121,6 +121,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -164,7 +165,9 @@ import de.towermapbw.map.MapStyle
 import de.towermapbw.map.TowerMapView
 import de.towermapbw.ui.SidequestMapTheme
 import de.towermapbw.ui.heightColor
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
@@ -218,6 +221,14 @@ class MainActivity : ComponentActivity() {
 
 private enum class Page { MAP, LIST, FAVORITES, STATS, TRASH, OBJECT_TYPES, SETTINGS, ACCOUNT, PROFILE }
 private data class CustomFieldDraft(val originalName: String?, val name: String)
+private data class AccountBackupSnapshot(
+    val towers: List<Tower>,
+    val trash: List<Tower>,
+    val objectTypes: List<ObjectTypeDefinition>,
+    val darkMode: Boolean,
+    val mapStyle: MapStyle,
+    val avatarUri: String?
+)
 private const val DISABLED_PEAK_OBJECT_TYPE = "Berggipfel"
 private val OBJECT_TYPES = listOf("Turm", "Sendeturm", "Aussichtspunkt", "Denkmal", "Brücke", "Bunker", "Industrieanlage", "Wasserturm", "Sonstiges", "Eigener Typ")
 private fun defaultObjectTypeDefinition(name: String) = ObjectTypeDefinition(
@@ -337,6 +348,69 @@ private fun TowerMapApp(
             .onSuccess { status = "$it OSM-Objekte synchronisiert" }
             .onFailure { status = "Offline: lokale Einträge verfügbar (${it.message.orEmpty().take(90)})" }
         syncing = false
+    }
+
+    LaunchedEffect(session?.token) {
+        val activeSession = session ?: return@LaunchedEffect
+        var lastSavedBackup: String? = null
+        snapshotFlow {
+            AccountBackupSnapshot(
+                towers = towers,
+                trash = trash,
+                objectTypes = objectTypeDefinitions,
+                darkMode = darkMode,
+                mapStyle = mapStyle,
+                avatarUri = avatarUri
+            )
+        }
+            .collect { snapshot ->
+                delay(1500)
+                val latestSnapshot = AccountBackupSnapshot(
+                    towers = towers,
+                    trash = trash,
+                    objectTypes = objectTypeDefinitions,
+                    darkMode = darkMode,
+                    mapStyle = mapStyle,
+                    avatarUri = avatarUri
+                )
+                if (snapshot != latestSnapshot) return@collect
+                try {
+                    val settings = JSONObject()
+                        .put("dark_mode", snapshot.darkMode)
+                        .put("map_style", snapshot.mapStyle.name)
+                        .put("profile_image_uri", snapshot.avatarUri ?: JSONObject.NULL)
+                    val backup = TowerFileTransfer.toBackup(
+                        snapshot.towers + snapshot.trash,
+                        snapshot.objectTypes,
+                        settings
+                    )
+                    if (backup == lastSavedBackup) return@collect
+                    val api = AccountApi(activeSession.serverUrl, activeSession.certificatePin)
+                    val current = api.getAccountBackup(activeSession.token)
+                    val saved = api.saveAccountBackup(
+                        activeSession.token,
+                        current.optLong("revision", 0L),
+                        backup
+                    )
+                    lastSavedBackup = backup
+                    status = "Automatische Sicherung gespeichert (Version ${saved.optLong("revision")})."
+                } catch (failure: java.io.IOException) {
+                    status = "Automatische Sicherung fehlgeschlagen: ${failure.message.orEmpty().take(60)}"
+                    snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: ${failure.message ?: "Keine Serververbindung."}")
+                } catch (failure: IllegalStateException) {
+                    status = "Automatische Sicherung fehlgeschlagen"
+                    snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: ${failure.message ?: "Serveranfrage fehlgeschlagen."}")
+                } catch (failure: IllegalArgumentException) {
+                    status = "Automatische Sicherung fehlgeschlagen"
+                    snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: ${failure.message ?: "Ungültige Serverantwort."}")
+                } catch (failure: java.security.GeneralSecurityException) {
+                    status = "Automatische Sicherung fehlgeschlagen"
+                    snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: Zertifikatsprüfung nicht möglich.")
+                } catch (failure: org.json.JSONException) {
+                    status = "Automatische Sicherung fehlgeschlagen"
+                    snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: Serverantwort ist ungültig.")
+                }
+            }
     }
 
     val activeTowers = towers.filterNot { it.objectType.equals(DISABLED_PEAK_OBJECT_TYPE, ignoreCase = true) }
@@ -1561,7 +1635,11 @@ private object TowerFileTransfer {
         towers.forEach { tower -> put(feature(tower)) }
     }).toString(2)
 
-    fun toBackup(towers: List<Tower>, objectTypes: List<ObjectTypeDefinition>): String =
+    fun toBackup(
+        towers: List<Tower>,
+        objectTypes: List<ObjectTypeDefinition>,
+        settings: JSONObject = JSONObject()
+    ): String =
         JSONObject()
             .put("format", "towermap-bw-backup-v1")
             .put("object_types", org.json.JSONArray().apply {
@@ -1579,6 +1657,7 @@ private object TowerFileTransfer {
             .put("towers", org.json.JSONArray().apply {
                 towers.forEach { put(properties(it)) }
             })
+            .put("settings", settings)
             .toString(2)
 
     fun parseObjectTypes(input: String): List<ObjectTypeDefinition> {

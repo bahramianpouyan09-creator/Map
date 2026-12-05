@@ -39,7 +39,9 @@ Run `server\start-server.ps1` in PowerShell to create the local TLS certificate 
 
 Registration requires non-empty `smtp.host` and `smtp.from` values and a valid `smtp.port`. If SMTP is missing or mail delivery fails, the server returns a service-unavailable error; an account is not left behind when sending its verification email fails. If a request times out after creating an unverified account, retry registration with the same username and email to request a fresh code. The password on the existing account is not changed; after verifying the email, use password reset if needed.
 
-Account authentication is connected, but local Room data, settings and photos are **not yet synchronized** with the server or isolated by account on the device. The profile picture is local only. Do not treat signing in as a backup of map data; existing app data remains on the device.
+While signed in, the app automatically uploads a snapshot after map objects, object types or selected app settings change. It includes Room objects (including trash, notes, custom fields and object-type definitions), map style, dark mode and the profile-image URI. The server writes `users\<internal-account-id>\account.json` and `users\<internal-account-id>\backup.json` below its data directory. Each account gets a separate folder based on its internal numeric ID. The account file contains username/email; the backup contains the JSON map backup and settings.
+
+Passwords are never written to these files: authentication credentials remain in `sidequest-users.sqlite3` as BCrypt hashes. Local Room data is still shared on the device rather than isolated per account; automatic backup uploads the device's current map to the signed-in account. Photo bytes and the separate change-history table are not included; stored photo URI strings may be device-specific. There is not yet a server-backup restore action.
 
 ## Updates and saved data
 

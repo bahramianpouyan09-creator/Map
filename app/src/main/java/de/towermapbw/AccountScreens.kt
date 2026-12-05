@@ -220,7 +220,7 @@ fun ProfileScreen(
         Text(session.username, style = MaterialTheme.typography.titleLarge)
         Text(session.email, style = MaterialTheme.typography.bodyMedium)
         Text(
-            "Kartenobjekte und Profilbild bleiben derzeit lokal und werden noch nicht mit dem Konto synchronisiert.",
+            "Änderungen an Kartenobjekten, Objektarten und ausgewählten App-Einstellungen werden automatisch auf dem Heimserver gesichert, solange du angemeldet bist. Die Kartendatenbank ist auf diesem Gerät noch gemeinsam genutzt. Passwörter werden nie in Sicherungsdateien geschrieben; Foto-URIs können gerätegebunden sein.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
