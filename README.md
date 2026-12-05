@@ -74,3 +74,4 @@ The unsigned APK is normally `app/build/outputs/apk/release/app-release-unsigned
 - `app/src/main/java/de/towermapbw/map`: MapLibre map view and map-style definitions.
 - `app/src/main/java/de/towermapbw/ui`: Material 3 theme and height-color scale.
 - `app/src/main/java/de/towermapbw/MainActivity.kt`: Compose navigation, screens, workflows and document import/export.
+Test
