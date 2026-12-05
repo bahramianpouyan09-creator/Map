@@ -171,17 +171,33 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
                             sendCode(userId, email, "verify")
                         } catch (error: MessagingException) {
                             deleteUnverifiedUser(userId)
-                            call.application.environment.log.error("Could not send the account verification email.", error)
-                            call.respond(
-                                HttpStatusCode.ServiceUnavailable,
-                                ErrorResponse("The verification email could not be sent. Check the server SMTP settings and try again.")
-                            )
+                            call.respondEmailDeliveryFailure(error)
                             return@post
                         }
                         call.respond(HttpStatusCode.Accepted, MessageResponse("A verification code was sent to your email address."))
                     } catch (error: java.sql.SQLException) {
                         if (error.message.orEmpty().contains("UNIQUE", ignoreCase = true)) {
-                            call.respond(HttpStatusCode.Conflict, ErrorResponse("Username or email is already in use."))
+                            val existingUser = findUser(username) ?: findUserByEmail(email)
+                            if (
+                                existingUser != null &&
+                                existingUser.username.equals(username, ignoreCase = true) &&
+                                existingUser.email.equals(email, ignoreCase = true) &&
+                                !existingUser.verified &&
+                                BCrypt.checkpw(body.password, existingUser.passwordHash)
+                            ) {
+                                try {
+                                    sendCode(existingUser.id, email, "verify")
+                                } catch (mailError: MessagingException) {
+                                    call.respondEmailDeliveryFailure(mailError)
+                                    return@post
+                                }
+                                call.respond(
+                                    HttpStatusCode.Accepted,
+                                    MessageResponse("A verification code was sent to your email address.")
+                                )
+                            } else {
+                                call.respond(HttpStatusCode.Conflict, ErrorResponse("Username or email is already in use."))
+                            }
                         } else {
                             throw error
                         }
@@ -670,6 +686,14 @@ fun main() {
         module(server.applicationModule())
     }
     embeddedServer(Netty, environment = environment).start(wait = true)
+}
+
+private suspend fun ApplicationCall.respondEmailDeliveryFailure(error: MessagingException) {
+    application.environment.log.error("Could not send the account verification email.", error)
+    respond(
+        HttpStatusCode.ServiceUnavailable,
+        ErrorResponse("The verification email could not be sent. Check the server SMTP settings and try again.")
+    )
 }
 
 private fun findPrivateAddress(): String {

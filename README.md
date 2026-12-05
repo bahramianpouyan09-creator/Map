@@ -37,7 +37,7 @@ The `server` Gradle module provides a LAN-only HTTPS account API with email veri
 
 Run `server\start-server.ps1` in PowerShell to create the local TLS certificate and start the server. Configure SMTP in the generated `server.properties` first. The server prints its private-network URL and certificate fingerprint; these must match `AccountConfig` in the app. The current preset is `https://192.168.178.24:9443`. Keep the port private to the home network and do not forward it through the router. If the router changes the laptop's IP address or the TLS certificate is regenerated, update `AccountConfig` and rebuild the app.
 
-Registration requires non-empty `smtp.host` and `smtp.from` values and a valid `smtp.port`. If SMTP is missing or mail delivery fails, the server returns a service-unavailable error; an account is not left behind when sending its verification email fails.
+Registration requires non-empty `smtp.host` and `smtp.from` values and a valid `smtp.port`. If SMTP is missing or mail delivery fails, the server returns a service-unavailable error; an account is not left behind when sending its verification email fails. If a request times out after creating an unverified account, retry registration with the same username, email and password to request a fresh code.
 
 Account authentication is connected, but local Room data, settings and photos are **not yet synchronized** with the server or isolated by account on the device. The profile picture is local only. Do not treat signing in as a backup of map data; existing app data remains on the device.
 
