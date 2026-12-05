@@ -60,6 +60,10 @@ The installable, debug-signed APK is included at `SidequestMap-debug.apk`. To re
 
 Gradle writes the APK to `app/build/outputs/apk/debug/app-debug.apk`. With a connected device and USB debugging enabled, install with `adb install -r SidequestMap-debug.apk`.
 
+## GitHub Actions builds
+
+Every push and pull request runs the unit tests and builds the debug APK. The APK is available as a downloadable `SidequestMap-debug` artifact on the workflow run for 30 days. Publishing a GitHub Release also attaches `SidequestMap-debug.apk` to that release. This APK is signed with Android's debug key; it is installable but is not a production APK signed with a private release key.
+
 ## Release APK
 
 In Android Studio, select **Build > Generate Signed Bundle / APK > APK**, create or select a signing keystore, select the `release` variant, and finish the wizard. Store the keystore and passwords securely; never commit them. Android Studio places the signed APK under `app/release/` (or reports the exact output path). For an unsigned command-line release build, run:
