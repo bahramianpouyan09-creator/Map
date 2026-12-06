@@ -38,6 +38,9 @@ interface TowerDao {
     @Upsert
     suspend fun upsert(tower: Tower): Long
 
+    @Query("UPDATE towers SET source = :source, updatedAt = :updatedAt WHERE id = :towerId")
+    suspend fun updateSource(towerId: Long, source: String, updatedAt: Long)
+
     @Query("DELETE FROM towers WHERE id = :id")
     suspend fun permanentlyDelete(id: Long)
 

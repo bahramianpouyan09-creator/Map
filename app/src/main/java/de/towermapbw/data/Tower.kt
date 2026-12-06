@@ -5,6 +5,8 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.ColumnInfo
 
+const val PREINSTALLED_MAP_SOURCE = "Vorinstallierte Karte"
+
 val MARKER_EMOJIS = listOf("🗼", "📡", "⛰️", "🌉", "🏛️", "🏭", "🪖", "💧", "📍", "🎡")
 
 fun markerEmojiImageId(emoji: String): String =
@@ -40,6 +42,10 @@ data class Tower(
     val updatedAt: Long = System.currentTimeMillis(),
     val deletedAt: Long? = null
 )
+
+fun Tower.isPreinstalled(): Boolean = source == PREINSTALLED_MAP_SOURCE
+
+fun Tower.isUserCreated(): Boolean = isCustom && !isPreinstalled()
 
 @Entity(tableName = "object_type_definitions")
 data class ObjectTypeDefinition(

@@ -5,21 +5,21 @@ Native Android app for mapping communication and broadcast towers in Baden-Wuert
 ## Features
 
 - MapLibre map styles: OpenFreeMap street and dark maps, Esri satellite imagery, Esri hybrid reference overlay and OpenTopoMap terrain.
-- Map marker clustering, height-based marker colors or selectable emoji markers, map search, compass, GPS camera centering and two-point distance measurement.
+- Map marker clustering, height-based marker colors or selectable emoji markers, map search and simultaneous filtering by multiple object types, compass, GPS camera centering and two-point distance measurement.
 - OSM Overpass synchronization for mapped communication, mobile-phone, radio and television tower features inside the Baden-Wuerttemberg administrative area. Features tagged as power infrastructure are excluded. Objects with no mapped height remain height-unknown; no heights are inferred.
 - Automatic mountain-peak loading is currently disabled. Previously saved peak entries are retained in storage and backups, but hidden from the map, lists (including trash), statistics and object-type selection.
 - Room persistence for own towers, metadata, saved photo URIs, custom categories/colors/emoji markers/notes, favorites, visited/interesting status, soft deletion and change history.
-- A bundled shared starter map is installed on first launch for signed-in and guest users; it contains active, visible map objects and their needed object types, but no account/profile information, private notes or photos.
+- A bundled shared starter map is installed on first launch for signed-in and guest users; its objects are marked “Vorinstallierte Karte” and counted separately from user-created and OpenStreetMap entries. It contains active, visible map objects and their needed object types, but no account/profile information, private notes or photos.
 - Object-type management from the logo menu or directly while adding/editing an object: configure which standard details appear per type, toggle height, and add, rename or remove custom fields. Long-press an object type to permanently delete it and all its objects. Custom fields are shown while editing and in object details. Height filters are shown only for height-enabled types.
 - Tower details, OSM source links, navigation intents, sharing, name/location duplicate warnings, statistics and height comparison.
 - User-created objects such as viewpoints, landmarks, bridges, bunkers and industrial sites, plus managed custom object types such as Lost Place; existing Room databases migrate without deleting saved entries.
 - Custom Sidequest map launcher icon and in-app brand mark.
 - CSV, GeoJSON, KML import/export and JSON backup export/import through Android's document picker.
-- `karte.json` export/share transfers active map objects, object types and map display/filter settings; it excludes account/profile data and device-specific photo URIs. Import the received file from Settings > Files > Import.
+- `karte.json` export/share transfers active map objects, object types, map display/filter settings and embedded copies of local object photos; it excludes account/profile data and device-specific photo URIs. Import the received file from Settings > Files > Import.
 - Dark and light appearance.
 - Settings screen for map-data refresh, EMF information, trash and file import/export actions previously in the overflow menu; account registration/login with email verification, gallery profile-picture cropping, username editing and password changes.
 
-JSON file exports contain tower metadata, status, soft-delete markers and stored photo URI strings. They do not embed image bytes or the separate change-history table; photo URI grants can also be device-specific.
+CSV, GeoJSON and KML exports contain tower metadata and photo URI strings. The full JSON backup and shared `karte.json` embed local object-photo bytes as well as tower metadata and status; they do not include the separate change-history table. Remote photo URLs remain references.
 
 ## Data and attribution
 
@@ -41,7 +41,7 @@ Run `server\start-server.ps1` in PowerShell to create the local TLS certificate 
 
 Registration requires non-empty `smtp.host` and `smtp.from` values and a valid `smtp.port`. If SMTP is missing or mail delivery fails, the server returns a service-unavailable error; an account is not left behind when sending its verification email fails. If a request times out after creating an unverified account, retry registration with the same username and email to request a fresh code. The password on the existing account is not changed; after verifying the email, use password reset if needed.
 
-While signed in, the app automatically uploads a snapshot after map objects, object types, profile data or app settings change. It includes Room objects (including trash, notes, custom fields, object-type definitions and photo references), map style, dark mode, map search/filters and the profile-image URI. Local profile and object photos are downscaled and embedded as WebP image data; remote photo URLs remain references. The server writes `users\<internal-account-id>\account.json` and `users\<internal-account-id>\backup.json` below its data directory. Each account gets a separate folder based on its internal numeric ID. The account file contains username/email; the backup contains the JSON map backup, settings and included image data.
+While signed in, the app automatically uploads a snapshot after map objects, object types, profile data or app settings change, and resumes syncing when network access returns. It includes Room objects (including trash, notes, custom fields, object-type definitions and photo references), map style, dark mode, map search/filters and the profile-image URI. Local profile and object photos are downscaled and embedded as WebP image data; remote photo URLs remain references. The profile picture is included as actual image bytes in the account backup, not only as a device-local URI. The server writes `users\<internal-account-id>\account.json` and `users\<internal-account-id>\backup.json` below its data directory. Each account gets a separate folder based on its internal numeric ID. The account file contains username/email; the backup contains the JSON map backup, settings and included image data.
 
 Passwords are never written to these files: authentication credentials remain in `sidequest-users.sqlite3` as BCrypt hashes. Local Room data is still shared on the device rather than isolated per account; automatic backup uploads the device's current map to the signed-in account. The separate change-history table is not included, and local image bytes are limited to 20 MiB per snapshot; inaccessible photo permissions or oversized backups are reported instead of silently omitted. Stored photo URI strings can still be device-specific. There is not yet a server-backup restore action.
 

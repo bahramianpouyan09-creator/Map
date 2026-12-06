@@ -33,4 +33,22 @@ class ObjectTypeRulesTest {
             )
         )
     }
+
+    @Test
+    fun objectTypeFilterMatchesAnySelectedTypeAndEmptySelectionMatchesAll() {
+        val selected = setOf("Turm", "Bunker")
+
+        assertTrue(matchesObjectTypeFilter("Turm", selected))
+        assertTrue(matchesObjectTypeFilter("Bunker", selected))
+        assertFalse(matchesObjectTypeFilter("Brücke", selected))
+        assertTrue(matchesObjectTypeFilter("Brücke", emptySet()))
+    }
+
+    @Test
+    fun togglingObjectTypeFilterPreservesOtherSelections() {
+        val selected = setOf("Turm")
+
+        assertEquals(setOf("Turm", "Bunker"), toggleObjectTypeFilter(selected, "Bunker"))
+        assertEquals(emptySet<String>(), toggleObjectTypeFilter(selected, "Turm"))
+    }
 }

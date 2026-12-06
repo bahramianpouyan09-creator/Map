@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -114,6 +117,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -157,6 +161,11 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.Point
 import de.towermapbw.data.Tower
+import de.towermapbw.data.PREINSTALLED_MAP_SOURCE
+import de.towermapbw.data.isPreinstalled
+import de.towermapbw.data.isUserCreated
+import de.towermapbw.data.matchesObjectTypeFilter
+import de.towermapbw.data.toggleObjectTypeFilter
 import de.towermapbw.data.ObjectTypeDefinition
 import de.towermapbw.data.DEFAULT_HEIGHT_ENABLED_OBJECT_TYPES
 import de.towermapbw.data.DEFAULT_VISIBLE_OBJECT_TYPE_INFO_FIELDS
@@ -172,7 +181,7 @@ import de.towermapbw.ui.SidequestMapTheme
 import de.towermapbw.ui.heightColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -180,6 +189,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     private val database by lazy {
@@ -232,6 +242,43 @@ class MainActivity : ComponentActivity() {
 
 private enum class Page { MAP, LIST, FAVORITES, STATS, TRASH, OBJECT_TYPES, SETTINGS, ACCOUNT, PROFILE }
 private data class CustomFieldDraft(val originalName: String?, val name: String)
+
+@Composable
+private fun rememberNetworkAvailability(context: Context): Boolean {
+    val appContext = context.applicationContext
+    val connectivityManager = remember(appContext) {
+        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    }
+    var available by remember(connectivityManager) {
+        mutableStateOf(hasInternetCapability(connectivityManager))
+    }
+    DisposableEffect(connectivityManager) {
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                available = hasInternetCapability(connectivityManager)
+            }
+
+            override fun onLost(network: Network) {
+                available = hasInternetCapability(connectivityManager)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                available = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+        }
+        connectivityManager.registerDefaultNetworkCallback(callback)
+        available = hasInternetCapability(connectivityManager)
+        onDispose { connectivityManager.unregisterNetworkCallback(callback) }
+    }
+    return available
+}
+
+private fun hasInternetCapability(connectivityManager: ConnectivityManager): Boolean =
+    connectivityManager.activeNetwork
+        ?.let { connectivityManager.getNetworkCapabilities(it) }
+        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        ?: false
+
 private data class AccountBackupSnapshot(
     val towers: List<Tower>,
     val trash: List<Tower>,
@@ -245,7 +292,7 @@ private data class AccountBackupSnapshot(
     val onlyInteresting: Boolean,
     val structureFilter: String,
     val materialFilter: String,
-    val objectTypeFilter: String,
+    val objectTypeFilter: Set<String>,
     val minHeight: Double,
     val heightLimit: Double,
     val username: String,
@@ -260,7 +307,7 @@ private data class ImportedMapSettings(
     val onlyInteresting: Boolean?,
     val structureFilter: String?,
     val materialFilter: String?,
-    val objectTypeFilter: String?,
+    val objectTypeFilter: Set<String>?,
     val minHeight: Double?,
     val heightLimit: Double?
 )
@@ -297,6 +344,7 @@ private fun TowerMapApp(
     onSessionChange: (AccountSession?) -> Unit
 ) {
     val context = LocalContext.current
+    val networkAvailable = rememberNetworkAvailability(context)
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val towers by repository.observeTowers().collectAsState(initial = emptyList())
@@ -314,7 +362,7 @@ private fun TowerMapApp(
     var onlyInteresting by rememberSaveable { mutableStateOf(false) }
     var structureFilter by rememberSaveable { mutableStateOf("") }
     var materialFilter by rememberSaveable { mutableStateOf("") }
-    var objectTypeFilter by rememberSaveable { mutableStateOf("") }
+    var objectTypeFilter by rememberSaveable { mutableStateOf(emptySet<String>()) }
     var minHeight by rememberSaveable { mutableDoubleStateOf(0.0) }
     var heightLimit by rememberSaveable { mutableDoubleStateOf(1000.0) }
     var status by remember { mutableStateOf("") }
@@ -353,7 +401,9 @@ private fun TowerMapApp(
                 val name = uri.lastPathSegment.orEmpty()
                 val importedSettings = TowerFileTransfer.parseMapSettings(input)
                 TowerFileTransfer.parseObjectTypes(input).forEach { repository.saveObjectType(it) }
-                val imported = TowerFileTransfer.parse(name, input)
+                val imported = withContext(Dispatchers.IO) {
+                    TowerFileTransfer.parseWithMedia(context, name, input)
+                }
                 imported.forEach { repository.saveImported(it) }
                 importedSettings?.let { settings ->
                     settings.darkMode?.let(onDarkModeChange)
@@ -377,13 +427,53 @@ private fun TowerMapApp(
         if (uri != null) scope.launch {
             runCatching {
                 val data = if (pendingExport == ExportFormat.BACKUP) repository.getAll() else towers
+                val backupMedia = if (pendingExport == ExportFormat.BACKUP) {
+                    withContext(Dispatchers.IO) { TowerFileTransfer.toTowerMedia(context, data) }
+                } else {
+                    JSONArray()
+                }
                 val text = when (pendingExport) {
                     ExportFormat.CSV -> TowerFileTransfer.toCsv(data)
                     ExportFormat.GEOJSON -> TowerFileTransfer.toGeoJson(data)
                     ExportFormat.KML -> TowerFileTransfer.toKml(data)
-                    ExportFormat.BACKUP -> TowerFileTransfer.toBackup(data, objectTypeDefinitions)
-                    ExportFormat.MAP -> TowerFileTransfer.toShareableMap(
-                        data,
+                    ExportFormat.BACKUP -> TowerFileTransfer.toBackup(data, objectTypeDefinitions, media = backupMedia)
+                        .also {
+                            if (it.length > MAX_ACCOUNT_BACKUP_LENGTH) {
+                                throw IllegalArgumentException("Das Backup ist zu groß für den Dateiexport.")
+                            }
+                        }
+                    ExportFormat.MAP -> withContext(Dispatchers.IO) {
+                        TowerFileTransfer.toShareableMap(
+                            context,
+                            data,
+                            objectTypeDefinitions,
+                            darkMode,
+                            mapStyle,
+                            search,
+                            onlyVisited,
+                            onlyNotVisited,
+                            onlyInteresting,
+                            structureFilter,
+                            materialFilter,
+                            objectTypeFilter,
+                            minHeight,
+                            heightLimit
+                        )
+                    }
+                }
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
+                    ?: error("Datei konnte nicht angelegt werden")
+                snackbar.showSnackbar(if (pendingExport == ExportFormat.MAP) "Karte gespeichert" else "Export gespeichert")
+            }.onFailure { snackbar.showSnackbar("Export fehlgeschlagen: ${it.message}") }
+        }
+    }
+    val shareMap: () -> Unit = {
+        scope.launch {
+            runCatching {
+                val text = withContext(Dispatchers.IO) {
+                    TowerFileTransfer.toShareableMap(
+                        context,
+                        towers,
                         objectTypeDefinitions,
                         darkMode,
                         mapStyle,
@@ -398,30 +488,6 @@ private fun TowerMapApp(
                         heightLimit
                     )
                 }
-                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
-                    ?: error("Datei konnte nicht angelegt werden")
-                snackbar.showSnackbar(if (pendingExport == ExportFormat.MAP) "Karte gespeichert" else "Export gespeichert")
-            }.onFailure { snackbar.showSnackbar("Export fehlgeschlagen: ${it.message}") }
-        }
-    }
-    val shareMap: () -> Unit = {
-        scope.launch {
-            runCatching {
-                val text = TowerFileTransfer.toShareableMap(
-                    towers,
-                    objectTypeDefinitions,
-                    darkMode,
-                    mapStyle,
-                    search,
-                    onlyVisited,
-                    onlyNotVisited,
-                    onlyInteresting,
-                    structureFilter,
-                    materialFilter,
-                    objectTypeFilter,
-                    minHeight,
-                    heightLimit
-                )
                 val file = withContext(Dispatchers.IO) {
                     val directory = File(context.cacheDir, "shared")
                     if (!directory.exists() && !directory.mkdirs()) {
@@ -462,9 +528,13 @@ private fun TowerMapApp(
         syncing = false
     }
 
-    LaunchedEffect(session) {
+    var lastSavedBackup by remember(session?.token) { mutableStateOf<String?>(null) }
+    LaunchedEffect(session, networkAvailable) {
         val activeSession = session ?: return@LaunchedEffect
-        var lastSavedBackup: String? = null
+        if (!networkAvailable) {
+            status = "Offline: Serversicherung wartet auf Verbindung."
+            return@LaunchedEffect
+        }
         snapshotFlow {
             AccountBackupSnapshot(
                 towers = towers,
@@ -486,7 +556,7 @@ private fun TowerMapApp(
                 email = activeSession.email
             )
         }
-            .collect { snapshot ->
+            .collectLatest { snapshot ->
                 delay(1500)
                 val latestSnapshot = AccountBackupSnapshot(
                     towers = towers,
@@ -507,8 +577,8 @@ private fun TowerMapApp(
                     username = activeSession.username,
                     email = activeSession.email
                 )
-                if (snapshot != latestSnapshot) return@collect
-                try {
+                if (snapshot != latestSnapshot) return@collectLatest
+                val backup = try {
                     val settings = TowerFileTransfer.mapSettingsJson(
                         snapshot.darkMode,
                         snapshot.mapStyle,
@@ -537,34 +607,63 @@ private fun TowerMapApp(
                     if (backup.length > MAX_ACCOUNT_BACKUP_LENGTH) {
                         throw IllegalArgumentException("Die Sicherung ist zu groß für den Server.")
                     }
-                    if (backup == lastSavedBackup) return@collect
-                    val api = AccountApi(activeSession.serverUrl, activeSession.certificatePin)
-                    val current = api.getAccountBackup(activeSession.token)
-                    val saved = api.saveAccountBackup(
-                        activeSession.token,
-                        current.optLong("revision", 0L),
-                        backup
-                    )
-                    lastSavedBackup = backup
-                    status = "Automatische Sicherung gespeichert (Version ${saved.optLong("revision")})."
+                    backup
                 } catch (failure: java.io.IOException) {
                     status = "Automatische Sicherung fehlgeschlagen: ${failure.message.orEmpty().take(60)}"
                     snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: ${failure.message ?: "Keine Serververbindung."}")
-                } catch (failure: IllegalStateException) {
-                    status = "Automatische Sicherung fehlgeschlagen"
-                    snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: ${failure.message ?: "Serveranfrage fehlgeschlagen."}")
+                    return@collectLatest
                 } catch (failure: IllegalArgumentException) {
                     status = "Automatische Sicherung fehlgeschlagen"
                     snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: ${failure.message ?: "Ungültige Serverantwort."}")
-                } catch (failure: java.security.GeneralSecurityException) {
-                    status = "Automatische Sicherung fehlgeschlagen"
-                    snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: Zertifikatsprüfung nicht möglich.")
+                    return@collectLatest
                 } catch (failure: SecurityException) {
                     status = "Automatische Sicherung fehlgeschlagen"
                     snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: Zugriff auf ein gespeichertes Bild fehlt.")
+                    return@collectLatest
                 } catch (failure: org.json.JSONException) {
                     status = "Automatische Sicherung fehlgeschlagen"
                     snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: Serverantwort ist ungültig.")
+                    return@collectLatest
+                }
+                if (backup == lastSavedBackup) return@collectLatest
+
+                var connectionFailureShown = false
+                while (true) {
+                    try {
+                        val api = AccountApi(activeSession.serverUrl, activeSession.certificatePin)
+                        val current = api.getAccountBackup(activeSession.token)
+                        val saved = api.saveAccountBackup(
+                            activeSession.token,
+                            current.optLong("revision", 0L),
+                            backup
+                        )
+                        lastSavedBackup = backup
+                        status = "Automatische Sicherung gespeichert (Version ${saved.optLong("revision")})."
+                        break
+                    } catch (failure: java.io.IOException) {
+                        status = "Automatische Sicherung fehlgeschlagen: ${failure.message.orEmpty().take(60)}"
+                        if (!connectionFailureShown) {
+                            snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: ${failure.message ?: "Keine Serververbindung."}")
+                            connectionFailureShown = true
+                        }
+                        delay(15_000)
+                    } catch (failure: IllegalStateException) {
+                        status = "Automatische Sicherung fehlgeschlagen"
+                        snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: ${failure.message ?: "Serveranfrage fehlgeschlagen."}")
+                        break
+                    } catch (failure: IllegalArgumentException) {
+                        status = "Automatische Sicherung fehlgeschlagen"
+                        snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: ${failure.message ?: "Ungültige Serverantwort."}")
+                        break
+                    } catch (failure: java.security.GeneralSecurityException) {
+                        status = "Automatische Sicherung fehlgeschlagen"
+                        snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: Zertifikatsprüfung nicht möglich.")
+                        break
+                    } catch (failure: org.json.JSONException) {
+                        status = "Automatische Sicherung fehlgeschlagen"
+                        snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: Serverantwort ist ungültig.")
+                        break
+                    }
                 }
             }
     }
@@ -582,7 +681,7 @@ private fun TowerMapApp(
             (!isHeightEnabledForType(tower.objectType, objectTypeDefinitions) ||
                 (tower.heightMeters == null && minHeight == 0.0) ||
                 (tower.heightMeters != null && tower.heightMeters >= minHeight && tower.heightMeters <= heightLimit)) &&
-            (objectTypeFilter.isBlank() || tower.objectType == objectTypeFilter) &&
+            matchesObjectTypeFilter(tower.objectType, objectTypeFilter) &&
             (structureFilter.isBlank() || tower.structure.contains(structureFilter, true)) &&
             (materialFilter.isBlank() || tower.material.contains(materialFilter, true))
     }
@@ -602,11 +701,12 @@ private fun TowerMapApp(
     val allObjectTypes = (OBJECT_TYPES.filter { it != "Eigener Typ" && it !in deletedObjectTypes } + customObjectTypes)
         .distinct()
         .sortedBy { it.lowercase() }
-    val showHeightFilter = objectTypeFilter.isBlank() ||
-        isHeightEnabledForType(objectTypeFilter, objectTypeDefinitions)
+    val showHeightFilter = objectTypeFilter.isEmpty() ||
+        objectTypeFilter.any { isHeightEnabledForType(it, objectTypeDefinitions) }
 
     LaunchedEffect(objectTypeFilter, allObjectTypes) {
-        if (objectTypeFilter.isNotBlank() && objectTypeFilter !in allObjectTypes) objectTypeFilter = ""
+        val validTypes = objectTypeFilter intersect allObjectTypes.toSet()
+        if (validTypes != objectTypeFilter) objectTypeFilter = validTypes
     }
 
     var lastBackPressMillis by remember { mutableLongStateOf(0L) }
@@ -1024,14 +1124,16 @@ private fun TowerMapApp(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     FilterChip(
-                        selected = objectTypeFilter.isBlank(),
-                        onClick = { objectTypeFilter = "" },
+                        selected = objectTypeFilter.isEmpty(),
+                        onClick = { objectTypeFilter = emptySet() },
                         label = { Text("Alle") }
                     )
                     allObjectTypes.forEach { type ->
                         FilterChip(
-                            selected = objectTypeFilter == type,
-                            onClick = { objectTypeFilter = if (objectTypeFilter == type) "" else type },
+                            selected = type in objectTypeFilter,
+                            onClick = {
+                                objectTypeFilter = toggleObjectTypeFilter(objectTypeFilter, type)
+                            },
                             label = { Text(type) }
                         )
                     }
@@ -1062,7 +1164,7 @@ private fun TowerMapApp(
                     TextButton(onClick = {
                         minHeight = 0.0
                         heightLimit = 1000.0
-                        objectTypeFilter = ""
+                        objectTypeFilter = emptySet()
                         onlyVisited = false
                         onlyNotVisited = false
                         onlyInteresting = false
@@ -1211,7 +1313,7 @@ private fun TowerMapApp(
                     scope.launch {
                         runCatching { repository.permanentlyDeleteObjectType(typeName) }
                             .onSuccess {
-                                if (objectTypeFilter == typeName) objectTypeFilter = ""
+                                objectTypeFilter = objectTypeFilter - typeName
                                 if (selectedTower?.objectType == typeName) selectedTower = null
                                 if (editTower?.objectType == typeName) editTower = null
                                 deletingObjectType = null
@@ -1279,6 +1381,9 @@ private fun TowerRow(tower: Tower, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(tower.name, style = MaterialTheme.typography.titleSmall)
             Text(listOfNotNull(tower.objectType, tower.municipality.ifBlank { null }, tower.county.ifBlank { null }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (tower.isPreinstalled()) {
+                Text("Bereits in der Karte", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+            }
         }
         tower.heightMeters?.let { Text("${"%.0f".format(it)} m", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary) }
         if (tower.favorite) Icon(Icons.Default.Favorite, null, Modifier.padding(start = 8.dp).size(16.dp), tint = MaterialTheme.colorScheme.primary)
@@ -1292,7 +1397,7 @@ private fun StatisticsPage(towers: List<Tower>, count: Int) {
         Text("Statistik", style = MaterialTheme.typography.headlineSmall)
         Text("$count erfasste Objekte · ${knownHeights.size} mit bekannter Höhe")
         Text("Favoriten: ${towers.count { it.favorite }} · Besucht: ${towers.count { it.visited }} · Interessant: ${towers.count { it.interesting }}")
-        Text("Eigene Einträge: ${towers.count { it.isCustom }} · OpenStreetMap: ${towers.count { !it.isCustom }}")
+        Text("Eigene Einträge: ${towers.count { it.isUserCreated() }} · Vorinstalliert: ${towers.count { it.isPreinstalled() }} · OpenStreetMap: ${towers.count { !it.isCustom }}")
         Text("Objektarten", style = MaterialTheme.typography.titleMedium)
         towers.groupingBy { it.objectType }.eachCount().toList().sortedByDescending { it.second }.forEach { (type, amount) ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1800,36 +1905,45 @@ private fun locateUser(context: Context, map: MapLibreMap?) {
 
 private suspend fun installDefaultMap(context: Context, repository: TowerRepository): Int {
     val preferences = context.getSharedPreferences("default_map", Context.MODE_PRIVATE)
-    if (preferences.getBoolean("karte_v1_installed", false)) return 0
+    val wasInstalled = preferences.getBoolean("karte_v1_installed", false)
+    val needsSourceMigration = wasInstalled && !preferences.getBoolean("karte_source_v2_migrated", false)
+    if (wasInstalled && !needsSourceMigration) return 0
 
     val input = context.assets.open("karte.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
     val objectTypes = TowerFileTransfer.parseObjectTypes(input)
     val importedTowers = TowerFileTransfer.parse("karte.json", input)
+        .map { it.copy(source = PREINSTALLED_MAP_SOURCE) }
     check(importedTowers.isNotEmpty()) { "Die gemeinsame Karte enthält keine gültigen Objekte." }
 
     objectTypes.forEach { repository.saveObjectType(it) }
     val existingTowers = repository.getAll().toMutableList()
     var importedCount = 0
     importedTowers.forEach { tower ->
-        val alreadyExists = existingTowers.any { existing ->
-            (tower.osmId != null && existing.osmId == tower.osmId) ||
-                (existing.name.equals(tower.name, ignoreCase = true) &&
-                    kotlin.math.abs(existing.latitude - tower.latitude) < 0.00001 &&
-                    kotlin.math.abs(existing.longitude - tower.longitude) < 0.00001)
+        val existing = existingTowers.firstOrNull { candidate ->
+            (tower.osmId != null && candidate.osmId == tower.osmId) ||
+                (candidate.name.equals(tower.name, ignoreCase = true) &&
+                    kotlin.math.abs(candidate.latitude - tower.latitude) < 0.00001 &&
+                    kotlin.math.abs(candidate.longitude - tower.longitude) < 0.00001)
         }
-        if (!alreadyExists) {
+        if (existing == null && !wasInstalled) {
             repository.saveImported(tower)
             existingTowers.add(tower)
             importedCount++
+        } else if (existing != null && needsSourceMigration && existing.source == "Eigener Eintrag") {
+            repository.updateSource(existing.id, PREINSTALLED_MAP_SOURCE)
         }
     }
-    preferences.edit().putBoolean("karte_v1_installed", true).apply()
+    preferences.edit()
+        .putBoolean("karte_v1_installed", true)
+        .putBoolean("karte_source_v2_migrated", true)
+        .apply()
     return importedCount
 }
 
 private object TowerFileTransfer {
     private const val MAX_ACCOUNT_BACKUP_MEDIA_BYTES = 20 * 1024 * 1024
     private const val MAX_ACCOUNT_BACKUP_IMAGE_BYTES = 2 * 1024 * 1024
+    private const val EMBEDDED_MAP_IMAGE_PREFIX = "embedded-map-image:"
 
     fun parse(fileName: String, input: String): List<Tower> {
         val ext = fileName.substringAfterLast('.', "").lowercase()
@@ -1851,17 +1965,23 @@ private object TowerFileTransfer {
         towers.forEach { tower -> put(feature(tower)) }
     }).toString(2)
 
-    fun toMedia(context: Context, snapshot: AccountBackupSnapshot): JSONArray {
+    fun toMedia(context: Context, snapshot: AccountBackupSnapshot): JSONArray =
+        toMedia(context, snapshot.avatarUri, snapshot.towers + snapshot.trash)
+
+    fun toTowerMedia(context: Context, towers: List<Tower>): JSONArray =
+        toMedia(context, null, towers)
+
+    private fun toMedia(context: Context, avatarUri: String?, towers: List<Tower>): JSONArray {
         val media = JSONArray()
         var totalBytes = 0
 
         fun addImage(kind: String, uri: String, towerIds: Collection<Long>, bytes: ByteArray) {
             if (bytes.size > MAX_ACCOUNT_BACKUP_IMAGE_BYTES) {
-                throw IllegalArgumentException("Ein gespeichertes Bild ist zu groß für die Serversicherung.")
+                throw IllegalArgumentException("Ein gespeichertes Bild ist zu groß für die Sicherung oder Kartenfreigabe.")
             }
             totalBytes += bytes.size
             if (totalBytes > MAX_ACCOUNT_BACKUP_MEDIA_BYTES) {
-                throw IllegalArgumentException("Die Bilddaten überschreiten die zulässige Größe der Serversicherung.")
+                throw IllegalArgumentException("Die Bilddaten überschreiten die zulässige Größe der Sicherung oder Kartenfreigabe.")
             }
             media.put(
                 JSONObject()
@@ -1873,14 +1993,14 @@ private object TowerFileTransfer {
             )
         }
 
-        snapshot.avatarUri
+        avatarUri
             ?.takeIf(::isLocalImageUri)
             ?.let { uri ->
                 addImage("profile_image", uri, emptyList(), encodeLocalImage(context, uri, 512))
             }
 
         val photoOwners = linkedMapOf<String, MutableSet<Long>>()
-        (snapshot.towers + snapshot.trash).forEach { tower ->
+        towers.forEach { tower ->
             tower.photoUris.lineSequence()
                 .map(String::trim)
                 .filter(::isLocalImageUri)
@@ -1920,6 +2040,7 @@ private object TowerFileTransfer {
             .toString(2)
 
     fun toShareableMap(
+        context: Context,
         towers: List<Tower>,
         objectTypes: List<ObjectTypeDefinition>,
         darkMode: Boolean,
@@ -1930,26 +2051,140 @@ private object TowerFileTransfer {
         onlyInteresting: Boolean,
         structureFilter: String,
         materialFilter: String,
-        objectTypeFilter: String,
+        objectTypeFilter: Set<String>,
         minHeight: Double,
         heightLimit: Double
-    ): String = toBackup(
-        towers.map { it.copy(photoUris = "", deletedAt = null) },
-        objectTypes.filterNot { it.isDeleted || it.name == DISABLED_PEAK_OBJECT_TYPE },
-        mapSettingsJson(
-            darkMode,
-            mapStyle,
-            search,
-            onlyVisited,
-            onlyNotVisited,
-            onlyInteresting,
-            structureFilter,
-            materialFilter,
-            objectTypeFilter,
-            minHeight,
-            heightLimit
+    ): String {
+        val sourceMedia = toMedia(context, null, towers)
+        val referencesByUri = linkedMapOf<String, String>()
+        val sharedMedia = JSONArray()
+        for (index in 0 until sourceMedia.length()) {
+            val image = sourceMedia.getJSONObject(index)
+            val sharedReference = "$EMBEDDED_MAP_IMAGE_PREFIX$index"
+            referencesByUri[image.getString("uri")] = sharedReference
+            sharedMedia.put(
+                JSONObject(image.toString())
+                    .put("uri", sharedReference)
+                    .put("tower_ids", JSONArray())
+            )
+        }
+        val sharedTowers = towers.map { tower ->
+            val sharedPhotoUris = tower.photoUris.lineSequence()
+                .map(String::trim)
+                .filter(String::isNotBlank)
+                .map { referencesByUri[it] ?: it }
+                .distinct()
+                .joinToString("\n")
+            tower.copy(photoUris = sharedPhotoUris, deletedAt = null)
+        }
+        val result = toBackup(
+            sharedTowers,
+            objectTypes.filterNot { it.isDeleted || it.name == DISABLED_PEAK_OBJECT_TYPE },
+            mapSettingsJson(
+                darkMode,
+                mapStyle,
+                search,
+                onlyVisited,
+                onlyNotVisited,
+                onlyInteresting,
+                structureFilter,
+                materialFilter,
+                objectTypeFilter,
+                minHeight,
+                heightLimit
+            ),
+            sharedMedia
         )
-    )
+        if (result.length > MAX_ACCOUNT_BACKUP_LENGTH) {
+            throw IllegalArgumentException("Die Karte ist zu groß für eine Kartenfreigabe.")
+        }
+        return result
+    }
+
+    fun parseWithMedia(context: Context, fileName: String, input: String): List<Tower> {
+        val towers = parse(fileName, input)
+        if (!input.trimStart().startsWith("{")) return towers
+        val root = JSONObject(input)
+        if (root.optString("format") != "towermap-bw-backup-v1") return towers
+        val referencedUris = towers.flatMap { tower ->
+            tower.photoUris.lineSequence().map(String::trim).filter(String::isNotBlank).toList()
+        }.toSet()
+        if (referencedUris.isEmpty()) return towers
+        val media = root.optJSONArray("media") ?: run {
+            if (referencedUris.any { it.startsWith(EMBEDDED_MAP_IMAGE_PREFIX) }) {
+                throw IllegalArgumentException("Die Kartenfreigabe enthält keine eingebetteten Objektfotos.")
+            }
+            return towers
+        }
+
+        val embeddedPhotos = linkedMapOf<String, ByteArray>()
+        var totalBytes = 0
+        for (index in 0 until media.length()) {
+            val image = media.optJSONObject(index) ?: continue
+            if (image.optString("kind") != "tower_photo") continue
+            val reference = image.optString("uri")
+            if (reference !in referencedUris) continue
+            if (image.optString("mime_type") != "image/webp") {
+                throw IllegalArgumentException("Ein eingebettetes Objektfoto hat ein nicht unterstütztes Bildformat.")
+            }
+            val encoded = image.optString("data_base64")
+            if (encoded.isBlank()) throw IllegalArgumentException("Ein eingebettetes Objektfoto enthält keine Bilddaten.")
+            val bytes = try {
+                Base64.decode(encoded, Base64.DEFAULT)
+            } catch (failure: IllegalArgumentException) {
+                throw IllegalArgumentException("Ein eingebettetes Objektfoto ist beschädigt.", failure)
+            }
+            if (bytes.isEmpty() || bytes.size > MAX_ACCOUNT_BACKUP_IMAGE_BYTES) {
+                throw IllegalArgumentException("Ein eingebettetes Objektfoto ist leer oder zu groß.")
+            }
+            totalBytes += bytes.size
+            if (totalBytes > MAX_ACCOUNT_BACKUP_MEDIA_BYTES) {
+                throw IllegalArgumentException("Die eingebetteten Objektfotos überschreiten die zulässige Gesamtgröße.")
+            }
+            if (embeddedPhotos.put(reference, bytes) != null) {
+                throw IllegalArgumentException("Die Kartenfreigabe enthält eine doppelte Bildreferenz.")
+            }
+        }
+        val requiredReferences = referencedUris.filter { it.startsWith(EMBEDDED_MAP_IMAGE_PREFIX) }.toSet()
+        if (!embeddedPhotos.keys.containsAll(requiredReferences)) {
+            throw IllegalArgumentException("Mindestens ein eingebettetes Objektfoto fehlt in der Kartenfreigabe.")
+        }
+
+        val restoredUris = embeddedPhotos.mapValues { (_, bytes) -> saveEmbeddedPhoto(context, bytes) }
+        return towers.map { tower ->
+            val restoredPhotos = tower.photoUris.lineSequence()
+                .map(String::trim)
+                .filter(String::isNotBlank)
+                .map { restoredUris[it] ?: it }
+                .distinct()
+                .joinToString("\n")
+            tower.copy(photoUris = restoredPhotos)
+        }
+    }
+
+    private fun saveEmbeddedPhoto(context: Context, bytes: ByteArray): String {
+        val directory = File(context.filesDir, "map-photos")
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw IOException("Ordner für importierte Kartenfotos konnte nicht erstellt werden.")
+        }
+        val name = "${UUID.randomUUID()}.webp"
+        val temporary = File(directory, "$name.tmp")
+        val target = File(directory, name)
+        try {
+            temporary.writeBytes(bytes)
+            if (!temporary.renameTo(target)) {
+                throw IOException("Ein importiertes Kartenfoto konnte nicht gespeichert werden.")
+            }
+            return try {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target).toString()
+            } catch (failure: IllegalArgumentException) {
+                target.delete()
+                throw failure
+            }
+        } finally {
+            temporary.delete()
+        }
+    }
 
     fun mapSettingsJson(
         darkMode: Boolean,
@@ -1960,7 +2195,7 @@ private object TowerFileTransfer {
         onlyInteresting: Boolean,
         structureFilter: String,
         materialFilter: String,
-        objectTypeFilter: String,
+        objectTypeFilter: Set<String>,
         minHeight: Double,
         heightLimit: Double
     ): JSONObject = JSONObject()
@@ -1975,7 +2210,10 @@ private object TowerFileTransfer {
                 .put("only_interesting", onlyInteresting)
                 .put("structure", structureFilter)
                 .put("material", materialFilter)
-                .put("object_type", objectTypeFilter)
+                .put("object_types", JSONArray().apply {
+                    objectTypeFilter.sorted().forEach { put(it) }
+                })
+                .put("object_type", objectTypeFilter.singleOrNull().orEmpty())
                 .put("min_height_m", minHeight)
                 .put("max_height_m", heightLimit)
         )
@@ -1986,6 +2224,18 @@ private object TowerFileTransfer {
         if (root.optString("format") != "towermap-bw-backup-v1") return null
         val settings = root.optJSONObject("settings") ?: return null
         val filters = settings.optJSONObject("map_filters")
+        val objectTypeFilter = filters?.optJSONArray("object_types")?.let { values ->
+            buildSet {
+                for (index in 0 until values.length()) {
+                    if (!values.isNull(index)) {
+                        values.optString(index).takeIf(String::isNotBlank)?.let(::add)
+                    }
+                }
+            }
+        } ?: filters?.stringOrNull("object_type")
+            ?.takeIf(String::isNotBlank)
+            ?.let(::setOf)
+            ?: emptySet()
         val minHeight = filters?.doubleInRangeOrNull("min_height_m")
         val heightLimit = filters?.doubleInRangeOrNull("max_height_m")
         val validRange = minHeight == null || heightLimit == null || minHeight <= heightLimit
@@ -2000,7 +2250,7 @@ private object TowerFileTransfer {
             onlyInteresting = filters?.booleanOrNull("only_interesting"),
             structureFilter = filters?.stringOrNull("structure"),
             materialFilter = filters?.stringOrNull("material"),
-            objectTypeFilter = filters?.stringOrNull("object_type"),
+            objectTypeFilter = objectTypeFilter,
             minHeight = minHeight.takeIf { validRange },
             heightLimit = heightLimit.takeIf { validRange }
         )

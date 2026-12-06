@@ -13,6 +13,10 @@ class TowerRepository(
     fun observeCount(): Flow<Int> = dao.observeActiveCount()
     fun observeObjectTypes(): Flow<List<ObjectTypeDefinition>> = dao.observeObjectTypes()
     suspend fun getAll(): List<Tower> = dao.getAll()
+    suspend fun updateSource(towerId: Long, source: String) {
+        dao.updateSource(towerId, source, System.currentTimeMillis())
+    }
+
     suspend fun saveObjectType(
         definition: ObjectTypeDefinition,
         renamedFields: Map<String, String> = emptyMap()

@@ -33,6 +33,12 @@ fun isHeightEnabledForType(
 ): Boolean = definitions.firstOrNull { it.name == typeName }?.heightEnabled
     ?: (typeName in DEFAULT_HEIGHT_ENABLED_OBJECT_TYPES)
 
+fun toggleObjectTypeFilter(selectedTypes: Set<String>, typeName: String): Set<String> =
+    if (typeName in selectedTypes) selectedTypes - typeName else selectedTypes + typeName
+
+fun matchesObjectTypeFilter(objectType: String, selectedTypes: Set<String>): Boolean =
+    selectedTypes.isEmpty() || objectType in selectedTypes
+
 fun visibleInfoFieldsForType(
     typeName: String,
     definitions: List<ObjectTypeDefinition>
