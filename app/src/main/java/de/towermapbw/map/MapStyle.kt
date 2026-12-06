@@ -1,7 +1,7 @@
 package de.towermapbw.map
 
 enum class MapStyle(val label: String, val styleJson: String) {
-    STREET("Karte", "https://tiles.openfreemap.org/styles/bright"),
+    STREET("Straße", "https://tiles.openfreemap.org/styles/bright"),
     DARK("Dunkel", "https://tiles.openfreemap.org/styles/dark"),
     SATELLITE("Satellit", rasterStyle("satellite")),
     HYBRID("Hybrid", rasterStyle("hybrid")),

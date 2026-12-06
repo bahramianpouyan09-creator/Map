@@ -25,6 +25,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -47,6 +49,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,8 +93,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -133,8 +136,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -355,7 +363,7 @@ private fun TowerMapApp(
     var selectedTower by remember { mutableStateOf<Tower?>(null) }
     var editTower by remember { mutableStateOf<Tower?>(null) }
     var search by rememberSaveable { mutableStateOf("") }
-    var styleMenuOpen by remember { mutableStateOf(false) }
+    var mapStylePickerOpen by remember { mutableStateOf(false) }
     var filterOpen by rememberSaveable { mutableStateOf(false) }
     var onlyVisited by rememberSaveable { mutableStateOf(false) }
     var onlyNotVisited by rememberSaveable { mutableStateOf(false) }
@@ -924,19 +932,14 @@ private fun TowerMapApp(
                     ) {
                         Box {
                             OutlinedButton(
-                                onClick = { styleMenuOpen = true },
+                                onClick = { mapStylePickerOpen = true },
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.76f))
                             ) {
                                 Icon(Icons.Default.Layers, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Karte")
-                            }
-                            DropdownMenu(expanded = styleMenuOpen, onDismissRequest = { styleMenuOpen = false }) {
-                                MapStyle.entries.forEach { style ->
-                                    DropdownMenuItem(text = { Text(style.label) }, onClick = { mapStyle = style; styleMenuOpen = false })
-                                }
+                                Text(mapStyle.label)
                             }
                         }
                         OutlinedButton(
@@ -1099,6 +1102,43 @@ private fun TowerMapApp(
                                     page = Page.MAP
                                     if (serverLogoutFailed) snackbar.showSnackbar("Lokal abgemeldet; Server konnte nicht erreicht werden.")
                                 }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (mapStylePickerOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { mapStylePickerOpen = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("Kartenstil", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "Wähle eine Kartenansicht",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(MapStyle.entries, key = { it.name }) { style ->
+                        MapStyleOption(
+                            style = style,
+                            selected = mapStyle == style,
+                            onClick = {
+                                mapStyle = style
+                                mapStylePickerOpen = false
                             }
                         )
                     }
@@ -1363,6 +1403,138 @@ private fun TowerMapApp(
 }
 
 @Composable
+private fun MapStyleOption(style: MapStyle, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            if (selected) 2.dp else 1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        tonalElevation = if (selected) 2.dp else 0.dp
+    ) {
+        Column {
+            MapStylePreview(style, Modifier.fillMaxWidth().height(104.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(style.label, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        style.description(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (selected) {
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = "Ausgewählt",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun MapStyle.description(): String = when (this) {
+    MapStyle.STREET -> "Straßen und Orte"
+    MapStyle.DARK -> "Dunkle Straßenkarte"
+    MapStyle.SATELLITE -> "Satellitenansicht"
+    MapStyle.HYBRID -> "Satellit mit Beschriftungen"
+    MapStyle.TERRAIN -> "Relief und Höhenlinien"
+}
+
+@Composable
+private fun MapStylePreview(style: MapStyle, modifier: Modifier = Modifier) {
+    val palette = when (style) {
+        MapStyle.STREET -> MapPreviewPalette(
+            base = Color(0xFFE9E8E1), park = Color(0xFFC9DEC0), water = Color(0xFFADD4E3),
+            road = Color(0xFFFCFCF8), roadEdge = Color(0xFFC9C9C1), contour = Color(0xFFB7CDAF)
+        )
+        MapStyle.DARK -> MapPreviewPalette(
+            base = Color(0xFF202A35), park = Color(0xFF2D423B), water = Color(0xFF29485C),
+            road = Color(0xFF738397), roadEdge = Color(0xFF17212B), contour = Color(0xFF465449)
+        )
+        MapStyle.SATELLITE -> MapPreviewPalette(
+            base = Color(0xFF596348), park = Color(0xFF6D714A), water = Color(0xFF3B6672),
+            road = Color(0xFFD4C8AB), roadEdge = Color(0xFF343A30), contour = Color(0xFF78805C)
+        )
+        MapStyle.HYBRID -> MapPreviewPalette(
+            base = Color(0xFF596348), park = Color(0xFF6D714A), water = Color(0xFF3B6672),
+            road = Color(0xFFFFF1D2), roadEdge = Color(0xFF333B31), contour = Color(0xFF78805C)
+        )
+        MapStyle.TERRAIN -> MapPreviewPalette(
+            base = Color(0xFFE7E0C9), park = Color(0xFFC9D5B0), water = Color(0xFFA8CCDA),
+            road = Color(0xFFFFFCF2), roadEdge = Color(0xFFD0C3A8), contour = Color(0xFFB6A77E)
+        )
+    }
+    Canvas(modifier.clip(RoundedCornerShape(topStart = 17.dp, topEnd = 17.dp))) {
+        val w = size.width
+        val h = size.height
+        drawRect(palette.base)
+
+        if (style == MapStyle.SATELLITE || style == MapStyle.HYBRID) {
+            drawCircle(Color(0xFF77734A), w * 0.27f, Offset(w * 0.18f, h * 0.28f))
+            drawCircle(Color(0xFF465B42), w * 0.34f, Offset(w * 0.78f, h * 0.78f))
+            drawCircle(Color(0xFF766B48), w * 0.2f, Offset(w * 0.82f, h * 0.2f))
+            drawCircle(Color(0xFF465943), w * 0.18f, Offset(w * 0.38f, h * 0.76f))
+        } else {
+            drawCircle(palette.park, w * 0.2f, Offset(w * 0.18f, h * 0.28f))
+            drawCircle(palette.park, w * 0.25f, Offset(w * 0.82f, h * 0.79f))
+            drawCircle(palette.park, w * 0.15f, Offset(w * 0.82f, h * 0.18f))
+        }
+
+        if (style == MapStyle.TERRAIN) {
+            for (index in 0..4) {
+                val y = h * (0.12f + index * 0.17f)
+                val contourPath = Path().apply {
+                    moveTo(-w * 0.05f, y)
+                    cubicTo(w * 0.24f, y - h * 0.13f, w * 0.56f, y + h * 0.13f, w * 1.05f, y - h * 0.03f)
+                }
+                drawPath(contourPath, palette.contour.copy(alpha = 0.75f), style = Stroke(width = 1.2.dp.toPx()))
+            }
+        }
+
+        val river = Path().apply {
+            moveTo(-w * 0.08f, h * 0.68f)
+            cubicTo(w * 0.23f, h * 0.42f, w * 0.47f, h * 0.91f, w * 1.08f, h * 0.37f)
+        }
+        drawPath(river, palette.water, style = Stroke(width = w * 0.12f, cap = StrokeCap.Round))
+
+        val mainRoad = Path().apply {
+            moveTo(-w * 0.08f, h * 0.2f)
+            cubicTo(w * 0.32f, h * 0.28f, w * 0.58f, h * 0.04f, w * 1.08f, h * 0.56f)
+        }
+        drawPath(mainRoad, palette.roadEdge, style = Stroke(width = w * 0.09f, cap = StrokeCap.Round))
+        drawPath(mainRoad, palette.road, style = Stroke(width = w * 0.055f, cap = StrokeCap.Round))
+
+        val crossRoad = Path().apply {
+            moveTo(w * 0.35f, -h * 0.08f)
+            cubicTo(w * 0.28f, h * 0.3f, w * 0.65f, h * 0.6f, w * 0.52f, h * 1.08f)
+        }
+        drawPath(crossRoad, palette.roadEdge, style = Stroke(width = w * 0.055f, cap = StrokeCap.Round))
+        drawPath(crossRoad, palette.road, style = Stroke(width = w * 0.03f, cap = StrokeCap.Round))
+
+        drawCircle(Color(0xFFE76559), w * 0.035f, Offset(w * 0.57f, h * 0.48f))
+        drawCircle(Color.White, w * 0.012f, Offset(w * 0.57f, h * 0.48f))
+    }
+}
+
+private data class MapPreviewPalette(
+    val base: Color,
+    val park: Color,
+    val water: Color,
+    val road: Color,
+    val roadEdge: Color,
+    val contour: Color
+)
+
+@Composable
 private fun TowerRow(tower: Tower, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1381,9 +1553,6 @@ private fun TowerRow(tower: Tower, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(tower.name, style = MaterialTheme.typography.titleSmall)
             Text(listOfNotNull(tower.objectType, tower.municipality.ifBlank { null }, tower.county.ifBlank { null }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (tower.isPreinstalled()) {
-                Text("Bereits in der Karte", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-            }
         }
         tower.heightMeters?.let { Text("${"%.0f".format(it)} m", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary) }
         if (tower.favorite) Icon(Icons.Default.Favorite, null, Modifier.padding(start = 8.dp).size(16.dp), tint = MaterialTheme.colorScheme.primary)

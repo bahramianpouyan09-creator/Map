@@ -258,11 +258,6 @@ fun ProfileScreen(
         AccountAvatar(avatarUri, Modifier.size(112.dp))
         Text(session.username, style = MaterialTheme.typography.titleLarge)
         Text(session.email, style = MaterialTheme.typography.bodyMedium)
-        Text(
-            "Kartenobjekte, Objektarten, Karteneinstellungen, Profilbild und lokale Objektfotos werden automatisch auf dem Heimserver gesichert, solange du angemeldet bist. Die Kartendatenbank ist auf diesem Gerät noch gemeinsam genutzt. Passwörter werden nie in Sicherungsdateien geschrieben.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
         OutlinedButton(onClick = { editingUsername = true; profileError = "" }) {
             Text("Nutzernamen ändern")
         }

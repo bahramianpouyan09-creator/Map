@@ -4,7 +4,7 @@ Native Android app for mapping communication and broadcast towers in Baden-Wuert
 
 ## Features
 
-- MapLibre map styles: OpenFreeMap street and dark maps, Esri satellite imagery, Esri hybrid reference overlay and OpenTopoMap terrain.
+- MapLibre map styles: OpenFreeMap street and dark maps, Esri satellite imagery, Esri hybrid reference overlay and OpenTopoMap terrain, selected from a visual style picker with a preview for each option.
 - Map marker clustering, height-based marker colors or selectable emoji markers, map search and simultaneous filtering by multiple object types, compass, GPS camera centering and two-point distance measurement.
 - OSM Overpass synchronization for mapped communication, mobile-phone, radio and television tower features inside the Baden-Wuerttemberg administrative area. Features tagged as power infrastructure are excluded. Objects with no mapped height remain height-unknown; no heights are inferred.
 - Automatic mountain-peak loading is currently disabled. Previously saved peak entries are retained in storage and backups, but hidden from the map, lists (including trash), statistics and object-type selection.
