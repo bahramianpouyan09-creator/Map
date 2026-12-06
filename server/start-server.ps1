@@ -39,6 +39,29 @@ if (-not $settings.ContainsKey("smtp.username")) { $settings["smtp.username"] = 
 if (-not $settings.ContainsKey("smtp.password")) { $settings["smtp.password"] = "" }
 if (-not $settings.ContainsKey("smtp.from")) { $settings["smtp.from"] = "" }
 
+$serverPort = 9443
+if ($settings.ContainsKey("server.port") -and
+    (-not [int]::TryParse($settings["server.port"], [ref]$serverPort) -or $serverPort -lt 1 -or $serverPort -gt 65535)
+) {
+    throw "server.port must be a number between 1 and 65535."
+}
+$portListeners = @(Get-NetTCPConnection -LocalPort $serverPort -State Listen -ErrorAction SilentlyContinue)
+if ($portListeners.Count -gt 0) {
+    $sidequestServerAlreadyRunning = $false
+    foreach ($listener in $portListeners) {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)" -ErrorAction SilentlyContinue
+        if ($process.CommandLine -like "*de.towermapbw.server.ServerKt*") {
+            $sidequestServerAlreadyRunning = $true
+            break
+        }
+    }
+    if ($sidequestServerAlreadyRunning) {
+        Write-Host "Sidequest map server is already running on port $serverPort. Reuse the existing server; no second instance was started."
+        exit 0
+    }
+    throw "Port $serverPort is already in use by another process. Stop that process before starting the Sidequest server."
+}
+
 $settings.GetEnumerator() | ForEach-Object {
     if ($_.Value -match "[`r`n]") { throw "Configuration values must not contain line breaks." }
 }
@@ -80,7 +103,7 @@ if (-not (Test-Path $keyStorePath)) {
 
 Write-Host "Runtime data and SMTP settings: $dataDir"
 Write-Host "Before registration, edit server.properties and configure smtp.host, smtp.username, smtp.password and smtp.from."
-Write-Host "The app is not connected to this server yet; the account API is being prepared."
+Write-Host "Starting the Sidequest map account API."
 if ($SetupOnly) { exit 0 }
 $env:SIDEQUEST_DATA_DIR = $dataDir
 & (Join-Path $projectRoot "gradlew.bat") -p $projectRoot :server:run --console=plain
