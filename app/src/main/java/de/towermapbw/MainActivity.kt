@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -11,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
@@ -165,10 +168,15 @@ import de.towermapbw.map.MapStyle
 import de.towermapbw.map.TowerMapView
 import de.towermapbw.ui.SidequestMapTheme
 import de.towermapbw.ui.heightColor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 
 class MainActivity : ComponentActivity() {
     private val database by lazy {
@@ -227,9 +235,21 @@ private data class AccountBackupSnapshot(
     val objectTypes: List<ObjectTypeDefinition>,
     val darkMode: Boolean,
     val mapStyle: MapStyle,
-    val avatarUri: String?
+    val avatarUri: String?,
+    val search: String,
+    val onlyVisited: Boolean,
+    val onlyNotVisited: Boolean,
+    val onlyInteresting: Boolean,
+    val structureFilter: String,
+    val materialFilter: String,
+    val objectTypeFilter: String,
+    val minHeight: Double,
+    val heightLimit: Double,
+    val username: String,
+    val email: String
 )
 private const val DISABLED_PEAK_OBJECT_TYPE = "Berggipfel"
+private const val MAX_ACCOUNT_BACKUP_LENGTH = 45_000_000
 private val OBJECT_TYPES = listOf("Turm", "Sendeturm", "Aussichtspunkt", "Denkmal", "Brücke", "Bunker", "Industrieanlage", "Wasserturm", "Sonstiges", "Eigener Typ")
 private fun defaultObjectTypeDefinition(name: String) = ObjectTypeDefinition(
     name = name,
@@ -350,7 +370,7 @@ private fun TowerMapApp(
         syncing = false
     }
 
-    LaunchedEffect(session?.token) {
+    LaunchedEffect(session) {
         val activeSession = session ?: return@LaunchedEffect
         var lastSavedBackup: String? = null
         snapshotFlow {
@@ -360,7 +380,18 @@ private fun TowerMapApp(
                 objectTypes = objectTypeDefinitions,
                 darkMode = darkMode,
                 mapStyle = mapStyle,
-                avatarUri = avatarUri
+                avatarUri = avatarUri,
+                search = search,
+                onlyVisited = onlyVisited,
+                onlyNotVisited = onlyNotVisited,
+                onlyInteresting = onlyInteresting,
+                structureFilter = structureFilter,
+                materialFilter = materialFilter,
+                objectTypeFilter = objectTypeFilter,
+                minHeight = minHeight,
+                heightLimit = heightLimit,
+                username = activeSession.username,
+                email = activeSession.email
             )
         }
             .collect { snapshot ->
@@ -371,19 +402,52 @@ private fun TowerMapApp(
                     objectTypes = objectTypeDefinitions,
                     darkMode = darkMode,
                     mapStyle = mapStyle,
-                    avatarUri = avatarUri
+                    avatarUri = avatarUri,
+                    search = search,
+                    onlyVisited = onlyVisited,
+                    onlyNotVisited = onlyNotVisited,
+                    onlyInteresting = onlyInteresting,
+                    structureFilter = structureFilter,
+                    materialFilter = materialFilter,
+                    objectTypeFilter = objectTypeFilter,
+                    minHeight = minHeight,
+                    heightLimit = heightLimit,
+                    username = activeSession.username,
+                    email = activeSession.email
                 )
                 if (snapshot != latestSnapshot) return@collect
                 try {
                     val settings = JSONObject()
                         .put("dark_mode", snapshot.darkMode)
                         .put("map_style", snapshot.mapStyle.name)
+                        .put("username", snapshot.username)
+                        .put("email", snapshot.email)
                         .put("profile_image_uri", snapshot.avatarUri ?: JSONObject.NULL)
+                        .put(
+                            "map_filters",
+                            JSONObject()
+                                .put("search", snapshot.search)
+                                .put("only_visited", snapshot.onlyVisited)
+                                .put("only_not_visited", snapshot.onlyNotVisited)
+                                .put("only_interesting", snapshot.onlyInteresting)
+                                .put("structure", snapshot.structureFilter)
+                                .put("material", snapshot.materialFilter)
+                                .put("object_type", snapshot.objectTypeFilter)
+                                .put("min_height_m", snapshot.minHeight)
+                                .put("max_height_m", snapshot.heightLimit)
+                        )
+                    val media = withContext(Dispatchers.IO) {
+                        TowerFileTransfer.toMedia(context, snapshot)
+                    }
                     val backup = TowerFileTransfer.toBackup(
                         snapshot.towers + snapshot.trash,
                         snapshot.objectTypes,
-                        settings
+                        settings,
+                        media
                     )
+                    if (backup.length > MAX_ACCOUNT_BACKUP_LENGTH) {
+                        throw IllegalArgumentException("Die Sicherung ist zu groß für den Server.")
+                    }
                     if (backup == lastSavedBackup) return@collect
                     val api = AccountApi(activeSession.serverUrl, activeSession.certificatePin)
                     val current = api.getAccountBackup(activeSession.token)
@@ -406,6 +470,9 @@ private fun TowerMapApp(
                 } catch (failure: java.security.GeneralSecurityException) {
                     status = "Automatische Sicherung fehlgeschlagen"
                     snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: Zertifikatsprüfung nicht möglich.")
+                } catch (failure: SecurityException) {
+                    status = "Automatische Sicherung fehlgeschlagen"
+                    snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: Zugriff auf ein gespeichertes Bild fehlt.")
                 } catch (failure: org.json.JSONException) {
                     status = "Automatische Sicherung fehlgeschlagen"
                     snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: Serverantwort ist ungültig.")
@@ -815,6 +882,7 @@ private fun TowerMapApp(
                         ProfileScreen(
                             session = activeSession,
                             avatarUri = avatarUri,
+                            onSessionChanged = onSessionChange,
                             onAvatarChanged = { uri ->
                                 avatarUri = uri
                                 profilePreferences.edit().putString(avatarKey, uri).apply()
@@ -1615,6 +1683,9 @@ private fun locateUser(context: Context, map: MapLibreMap?) {
 }
 
 private object TowerFileTransfer {
+    private const val MAX_ACCOUNT_BACKUP_MEDIA_BYTES = 20 * 1024 * 1024
+    private const val MAX_ACCOUNT_BACKUP_IMAGE_BYTES = 2 * 1024 * 1024
+
     fun parse(fileName: String, input: String): List<Tower> {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         return when {
@@ -1635,10 +1706,52 @@ private object TowerFileTransfer {
         towers.forEach { tower -> put(feature(tower)) }
     }).toString(2)
 
+    fun toMedia(context: Context, snapshot: AccountBackupSnapshot): JSONArray {
+        val media = JSONArray()
+        var totalBytes = 0
+
+        fun addImage(kind: String, uri: String, towerIds: Collection<Long>, bytes: ByteArray) {
+            if (bytes.size > MAX_ACCOUNT_BACKUP_IMAGE_BYTES) {
+                throw IllegalArgumentException("Ein gespeichertes Bild ist zu groß für die Serversicherung.")
+            }
+            totalBytes += bytes.size
+            if (totalBytes > MAX_ACCOUNT_BACKUP_MEDIA_BYTES) {
+                throw IllegalArgumentException("Die Bilddaten überschreiten die zulässige Größe der Serversicherung.")
+            }
+            media.put(
+                JSONObject()
+                    .put("kind", kind)
+                    .put("uri", uri)
+                    .put("tower_ids", JSONArray(towerIds))
+                    .put("mime_type", "image/webp")
+                    .put("data_base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            )
+        }
+
+        snapshot.avatarUri
+            ?.takeIf(::isLocalImageUri)
+            ?.let { uri ->
+                addImage("profile_image", uri, emptyList(), encodeLocalImage(context, uri, 512))
+            }
+
+        val photoOwners = linkedMapOf<String, MutableSet<Long>>()
+        (snapshot.towers + snapshot.trash).forEach { tower ->
+            tower.photoUris.lineSequence()
+                .map(String::trim)
+                .filter(::isLocalImageUri)
+                .forEach { uri -> photoOwners.getOrPut(uri) { linkedSetOf() }.add(tower.id) }
+        }
+        photoOwners.forEach { (uri, towerIds) ->
+            addImage("tower_photo", uri, towerIds, encodeLocalImage(context, uri, 1280))
+        }
+        return media
+    }
+
     fun toBackup(
         towers: List<Tower>,
         objectTypes: List<ObjectTypeDefinition>,
-        settings: JSONObject = JSONObject()
+        settings: JSONObject = JSONObject(),
+        media: JSONArray = JSONArray()
     ): String =
         JSONObject()
             .put("format", "towermap-bw-backup-v1")
@@ -1658,7 +1771,49 @@ private object TowerFileTransfer {
                 towers.forEach { put(properties(it)) }
             })
             .put("settings", settings)
+            .put("media", media)
             .toString(2)
+
+    private fun isLocalImageUri(uri: String): Boolean {
+        val scheme = Uri.parse(uri).scheme
+        return scheme.equals("content", ignoreCase = true) || scheme.equals("file", ignoreCase = true)
+    }
+
+    private fun encodeLocalImage(context: Context, uriValue: String, maxDimension: Int): ByteArray {
+        val uri = Uri.parse(uriValue)
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val boundsStream = resolver.openInputStream(uri)
+            ?: throw IOException("Ein gespeichertes Bild konnte nicht geöffnet werden.")
+        boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw IOException("Eine gespeicherte Bilddatei ist ungültig.")
+        }
+
+        var sampleSize = 1
+        while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxDimension) {
+            sampleSize *= 2
+        }
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            ?: throw IOException("Ein gespeichertes Bild konnte nicht dekodiert werden.")
+        try {
+            val output = ByteArrayOutputStream()
+            val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                Bitmap.CompressFormat.WEBP
+            }
+            if (!bitmap.compress(format, 82, output)) {
+                throw IOException("Ein gespeichertes Bild konnte nicht komprimiert werden.")
+            }
+            val bytes = output.toByteArray()
+            if (bytes.isEmpty()) throw IOException("Ein gespeichertes Bild ist leer.")
+            return bytes
+        } finally {
+            bitmap.recycle()
+        }
+    }
 
     fun parseObjectTypes(input: String): List<ObjectTypeDefinition> {
         if (!input.trimStart().startsWith("{")) return emptyList()

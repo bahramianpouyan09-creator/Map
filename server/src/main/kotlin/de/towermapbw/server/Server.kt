@@ -70,7 +70,16 @@ private data class ResetRequest(val email: String)
 private data class CompleteResetRequest(val email: String, val code: String, val newPassword: String)
 
 @Serializable
+private data class ChangeUsernameRequest(val username: String)
+
+@Serializable
+private data class ChangePasswordRequest(val currentPassword: String, val newPassword: String)
+
+@Serializable
 private data class SessionResponse(val token: String, val username: String, val email: String)
+
+@Serializable
+private data class ProfileResponse(val username: String, val email: String)
 
 @Serializable
 private data class MessageResponse(val message: String)
@@ -146,6 +155,15 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
                         FOREIGN KEY(userId) REFERENCES users(id) ON DELETE CASCADE
                     )"""
                 )
+            }
+        }
+        connect().use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery("SELECT id, username, email FROM users").use { rows ->
+                    while (rows.next()) {
+                        writeAccountMetadata(rows.getLong("id"), rows.getString("username"), rows.getString("email"))
+                    }
+                }
             }
         }
     }
@@ -275,6 +293,56 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
                 }
             }
 
+            route("/api/v1/account") {
+                post("/username") {
+                    if (!allowAttempt(call)) return@post
+                    val user = authenticatedUser(call) ?: return@post
+                    val username = call.receive<ChangeUsernameRequest>().username.trim()
+                    val invalid = validateUsername(username)
+                    if (invalid != null) {
+                        call.respond(HttpStatusCode.BadRequest, ErrorResponse(invalid))
+                        return@post
+                    }
+                    try {
+                        updateUsername(user.id, username)
+                    } catch (error: java.sql.SQLException) {
+                        if (error.message.orEmpty().contains("UNIQUE", ignoreCase = true)) {
+                            call.respond(HttpStatusCode.Conflict, ErrorResponse("Username is already in use."))
+                            return@post
+                        }
+                        throw error
+                    }
+                    val updatedUser = findUserById(user.id)
+                        ?: error("Account was not found after its username was updated.")
+                    writeAccountMetadata(updatedUser.id, updatedUser.username, updatedUser.email)
+                    call.respond(HttpStatusCode.OK, ProfileResponse(updatedUser.username, updatedUser.email))
+                }
+
+                post("/password") {
+                    if (!allowAttempt(call)) return@post
+                    val user = authenticatedUser(call) ?: return@post
+                    val body = call.receive<ChangePasswordRequest>()
+                    val invalid = validatePassword(body.newPassword)
+                    if (invalid != null) {
+                        call.respond(HttpStatusCode.BadRequest, ErrorResponse(invalid))
+                        return@post
+                    }
+                    if (!BCrypt.checkpw(body.currentPassword, user.passwordHash)) {
+                        call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Current password is incorrect."))
+                        return@post
+                    }
+                    if (body.currentPassword == body.newPassword) {
+                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("Choose a different new password."))
+                        return@post
+                    }
+                    updatePassword(user.id, body.newPassword)
+                    revokeSessions(user.id)
+                    val updatedUser = findUserById(user.id)
+                        ?: error("Account was not found after its password was updated.")
+                    call.respond(HttpStatusCode.OK, createSession(updatedUser))
+                }
+            }
+
             route("/api/v1/sync") {
                 get {
                     val user = authenticatedUser(call) ?: return@get
@@ -305,11 +373,17 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
     }
 
     private fun validateRegistration(username: String, email: String, password: String): String? {
-        if (!username.matches(Regex("[A-Za-z0-9._-]{3,32}"))) return "Username must be 3–32 letters, numbers, dots, underscores or hyphens."
+        validateUsername(username)?.let { return it }
         if (email.length > 254 || !email.matches(Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))) return "Enter a valid email address."
-        if (password.length < 12 || password.length > 128) return "Password must contain 12–128 characters."
-        return null
+        return validatePassword(password)
     }
+
+    private fun validateUsername(username: String): String? =
+        if (username.matches(Regex("[A-Za-z0-9._-]{3,32}"))) null
+        else "Username must be 3–32 letters, numbers, dots, underscores or hyphens."
+
+    private fun validatePassword(password: String): String? =
+        if (password.length in 12..128) null else "Password must contain 12–128 characters."
 
     private fun emailConfigurationError(): String? {
         if (config.getProperty("smtp.host").orEmpty().isBlank() ||
@@ -457,7 +531,7 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
     }
 
     private fun createSession(user: UserRecord): SessionResponse {
-        writeAccountMetadata(user)
+        writeAccountMetadata(user.id, user.username, user.email)
         val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32).also(random::nextBytes))
         connect().use { connection ->
             connection.prepareStatement("INSERT INTO sessions(tokenHash,userId,expiresAt) VALUES(?,?,?)").use {
@@ -503,19 +577,19 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
             }
         }
         val user = findUserById(userId) ?: error("Account was not found while saving its backup.")
-        writeAccountMetadata(user)
+        writeAccountMetadata(user.id, user.username, user.email)
         writeBackup(user, revision, state)
         return revision
     }
 
-    private fun writeAccountMetadata(user: UserRecord) {
+    private fun writeAccountMetadata(userId: Long, username: String, email: String) {
         val content = buildJsonObject {
             put("format", JsonPrimitive("sidequest-account-v1"))
-            put("user_id", JsonPrimitive(user.id))
-            put("username", JsonPrimitive(user.username))
-            put("email", JsonPrimitive(user.email))
+            put("user_id", JsonPrimitive(userId))
+            put("username", JsonPrimitive(username))
+            put("email", JsonPrimitive(email))
         }
-        writeUserFile(user.id, "account.json", content.toString())
+        writeUserFile(userId, "account.json", content.toString())
     }
 
     private fun writeBackup(user: UserRecord, revision: Long, state: String) {
@@ -566,6 +640,16 @@ private class SidequestServer(private val dataDir: Path, private val config: Pro
         connect().use { connection ->
             connection.prepareStatement("UPDATE users SET passwordHash=? WHERE id=?").use {
                 it.setString(1, BCrypt.hashpw(password, BCrypt.gensalt(12)))
+                it.setLong(2, userId)
+                it.executeUpdate()
+            }
+        }
+    }
+
+    private fun updateUsername(userId: Long, username: String) {
+        connect().use { connection ->
+            connection.prepareStatement("UPDATE users SET username=? WHERE id=?").use {
+                it.setString(1, username)
                 it.setLong(2, userId)
                 it.executeUpdate()
             }

@@ -101,6 +101,18 @@ class AccountApi(serverUrl: String, certificatePin: String) {
             .put("code", code)
             .put("newPassword", password))
 
+    suspend fun updateUsername(token: String, username: String) =
+        post("/api/v1/account/username", JSONObject().put("username", username), token)
+
+    suspend fun changePassword(token: String, currentPassword: String, newPassword: String): AccountSession =
+        post(
+            "/api/v1/account/password",
+            JSONObject()
+                .put("currentPassword", currentPassword)
+                .put("newPassword", newPassword),
+            token
+        ).toSession()
+
     suspend fun logout(token: String) {
         post("/api/v1/auth/logout", JSONObject(), token)
     }

@@ -15,9 +15,9 @@ Native Android app for mapping communication and broadcast towers in Baden-Wuert
 - Custom Sidequest map launcher icon and in-app brand mark.
 - CSV, GeoJSON, KML import/export and JSON backup export/import through Android's document picker.
 - Dark and light appearance.
-- Settings screen for map-data refresh, EMF information, trash and file import/export actions previously in the overflow menu; account registration/login with email verification and a circular, locally selected profile picture.
+- Settings screen for map-data refresh, EMF information, trash and file import/export actions previously in the overflow menu; account registration/login with email verification, gallery profile-picture cropping, username editing and password changes.
 
-JSON backups contain tower metadata, status, soft-delete markers and stored photo URI strings. They do not embed image bytes or the separate change-history table; photo URI grants can also be device-specific.
+JSON file exports contain tower metadata, status, soft-delete markers and stored photo URI strings. They do not embed image bytes or the separate change-history table; photo URI grants can also be device-specific.
 
 ## Data and attribution
 
@@ -33,19 +33,19 @@ Tower records and user metadata are persisted locally and remain available offli
 
 ## Local account server (in development)
 
-The `server` Gradle module provides a LAN-only HTTPS account API with email verification, password reset, BCrypt password hashes, expiring sessions and per-account versioned JSON storage. The Android app has the server address and certificate pin preconfigured in `AccountConfig`; account forms do not ask for connection settings. Only account details and the email confirmation code are entered. Session tokens are encrypted with Android Keystore.
+The `server` Gradle module provides a LAN-only HTTPS account API with email verification, password reset, authenticated username/password changes, BCrypt password hashes, expiring sessions and per-account versioned JSON storage. The Android app has the server address and certificate pin preconfigured in `AccountConfig`; account forms do not ask for connection settings. Only account details and the email confirmation code are entered. Session tokens are encrypted with Android Keystore.
 
 Run `server\start-server.ps1` in PowerShell to create the local TLS certificate and start the server. Configure SMTP in the generated `server.properties` first. The server prints its private-network URL and certificate fingerprint; these must match `AccountConfig` in the app. The current preset is `https://192.168.178.24:9443`. Keep the port private to the home network and do not forward it through the router. If the router changes the laptop's IP address or the TLS certificate is regenerated, update `AccountConfig` and rebuild the app.
 
 Registration requires non-empty `smtp.host` and `smtp.from` values and a valid `smtp.port`. If SMTP is missing or mail delivery fails, the server returns a service-unavailable error; an account is not left behind when sending its verification email fails. If a request times out after creating an unverified account, retry registration with the same username and email to request a fresh code. The password on the existing account is not changed; after verifying the email, use password reset if needed.
 
-While signed in, the app automatically uploads a snapshot after map objects, object types or selected app settings change. It includes Room objects (including trash, notes, custom fields and object-type definitions), map style, dark mode and the profile-image URI. The server writes `users\<internal-account-id>\account.json` and `users\<internal-account-id>\backup.json` below its data directory. Each account gets a separate folder based on its internal numeric ID. The account file contains username/email; the backup contains the JSON map backup and settings.
+While signed in, the app automatically uploads a snapshot after map objects, object types, profile data or app settings change. It includes Room objects (including trash, notes, custom fields, object-type definitions and photo references), map style, dark mode, map search/filters and the profile-image URI. Local profile and object photos are downscaled and embedded as WebP image data; remote photo URLs remain references. The server writes `users\<internal-account-id>\account.json` and `users\<internal-account-id>\backup.json` below its data directory. Each account gets a separate folder based on its internal numeric ID. The account file contains username/email; the backup contains the JSON map backup, settings and included image data.
 
-Passwords are never written to these files: authentication credentials remain in `sidequest-users.sqlite3` as BCrypt hashes. Local Room data is still shared on the device rather than isolated per account; automatic backup uploads the device's current map to the signed-in account. Photo bytes and the separate change-history table are not included; stored photo URI strings may be device-specific. There is not yet a server-backup restore action.
+Passwords are never written to these files: authentication credentials remain in `sidequest-users.sqlite3` as BCrypt hashes. Local Room data is still shared on the device rather than isolated per account; automatic backup uploads the device's current map to the signed-in account. The separate change-history table is not included, and local image bytes are limited to 20 MiB per snapshot; inaccessible photo permissions or oversized backups are reported instead of silently omitted. Stored photo URI strings can still be device-specific. There is not yet a server-backup restore action.
 
 ## Updates and saved data
 
-App version 1.8.0 keeps the same application ID and Room database filename for updates. Room schemas migrate additively through version 6, including custom object information, configurable object-type details and object-type deletion markers; existing places, notes, favorites, photo references and change history are retained. The app does not enable destructive database migration fallback. The migration test seeds a schema-1 database and checks that its saved place and history survive. JSON backups include custom object fields and configured object types. Export a backup before reinstalling, changing signing keys or moving to another device.
+App version 1.9.0 keeps the same application ID and Room database filename for updates. Room schemas migrate additively through version 6, including custom object information, configurable object-type details and object-type deletion markers; existing places, notes, favorites, photo references and change history are retained. The app does not enable destructive database migration fallback. The migration test seeds a schema-1 database and checks that its saved place and history survive. JSON backups include custom object fields and configured object types. Export a backup before reinstalling, changing signing keys or moving to another device.
 
 ## Build in Android Studio
 
