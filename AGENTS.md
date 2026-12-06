@@ -26,7 +26,7 @@ MainActivity / Compose UI
 - `gradlew`, `gradlew.bat`: projektlokale Gradle-Wrapper-Startdateien. Bevorzugt diese statt eines global installierten Gradle verwenden.
 - `gradle/wrapper/gradle-wrapper.jar`: Wrapper-Laufzeit.
 - `gradle/wrapper/gradle-wrapper.properties`: pinnt Gradle 8.9; nicht unabhängig vom Android-Gradle-Plugin aktualisieren.
-- `server/`: eigenständiges Kotlin/JVM-LAN-Backend. Laufzeitdaten, SQLite-Datei, TLS-Schlüssel und SMTP-Geheimnisse liegen außerhalb des Repositories im Desktop-Ordner `server von sidequest map`.
+- `server/`: Kotlin/JVM-Account-Backend. Die Android-App verwendet den gehosteten Dienst unter `https://server-1-d1ab.onrender.com`; das separate Deployment-Repository und dessen Laufzeitgeheimnisse liegen außerhalb dieses Repositories im Desktop-Ordner `server von sidequest map`.
 - `local.properties`: lokaler Android-SDK-Pfad. Maschinenabhängig und von Git ignoriert; niemals einen fremden absoluten SDK-Pfad in gemeinsame Doku oder Quellcode übernehmen.
 - `.gitignore`: schließt lokale SDK-Angaben, IDE-Dateien, Keystores und Build-Outputs aus.
 - `.vscode/tasks.json`: portable VS-Code-Aufgabe für Android-Testkompilierung, Unit-Tests und Debug-APK-Build. Vor Bearbeitung den aktuellen Inhalt lesen.
@@ -40,7 +40,7 @@ MainActivity / Compose UI
 - `app/build.gradle.kts`: Android-Konfiguration, `applicationId = de.towermapbw`, `versionCode`/`versionName`, SDK-Versionen, Abhängigkeiten, Room-KSP-Konfiguration und Test-Runner. Für jedes veröffentlichte Android-Update `versionCode` erhöhen. Der Datenbankname und die App-ID müssen für Updates stabil bleiben.
 - `app/src/main/AndroidManifest.xml`: Start-Activity, Internet- und Standortberechtigungen, App-Name und Launcher-Icon.
 - `app/src/main/java/de/towermapbw/MainActivity.kt`: App-Einstieg und derzeitige Compose-Hauptoberfläche. Enthält Navigation/Drawer, Einstellungen, Konto-/Profilnavigation, Screen-State, Suche/Filter, Import-/Export-Launcher, Dialoge, Standort-/Distanz-Aktionen, Statistiken und `TowerFileTransfer` für CSV/GeoJSON/KML/JSON. Änderungen an Importfeldern müssen in Parser **und** Serializer erfolgen.
-- `app/src/main/java/de/towermapbw/AccountClient.kt` und `AccountScreens.kt`: TLS-gepinnte Anmeldung/Registrierung, E-Mail-Code, Passwort-Reset, lokal verschlüsseltes Sitzungstoken und lokal ausgewähltes Profilbild. Kartendaten-Synchronisierung und Datenbanktrennung pro Konto sind noch nicht implementiert.
+- `app/src/main/java/de/towermapbw/AccountClient.kt` und `AccountScreens.kt`: Anmeldung/Registrierung über den gehosteten HTTPS-Dienst mit System-Zertifikatsprüfung, E-Mail-Code, Passwort-Reset, lokal verschlüsseltes Sitzungstoken und lokal ausgewähltes Profilbild. Kartendaten-Synchronisierung und Datenbanktrennung pro Konto sind noch nicht implementiert.
 - `app/src/main/java/de/towermapbw/data/Tower.kt`: Room-Entity `Tower`, `ObjectTypeDefinition`, Änderungsverlauf-Entity `TowerChange`, auswählbare `MARKER_EMOJIS` und stabile Emoji-Image-ID-Funktion. Neue persistierte Felder brauchen eine Room-Migration und müssen in passenden Dateiübertragungen berücksichtigt werden.
 - `app/src/main/java/de/towermapbw/data/TowerDatabase.kt`: DAO-Abfragen, Tabellen und Migrationen. Aktuelle DB-Version ist 6. `MIGRATION_1_2` fügt `objectType` hinzu; `MIGRATION_2_3` fügt `markerEmoji` hinzu; `MIGRATION_3_4` ergänzt `customInfo` und die Tabelle für Objektart-Definitionen; `MIGRATION_4_5` ergänzt konfigurierbare Detailfelder; `MIGRATION_5_6` ergänzt den Löschstatus für Objektarten. **Keine destructive migration und kein `fallbackToDestructiveMigration` hinzufügen:** das würde gespeicherte Orte löschen.
 - `app/src/main/java/de/towermapbw/data/TowerRepository.kt`: zentrale Persistenz- und Änderungsverlaufslogik, Soft-Delete/Wiederherstellung, Duplikatnähe sowie OSM-Synchronisierung. OSM-Refresh soll lokale Favoriten, Besuchsstatus, Notizen, Emoji/Farbe und Soft-Delete erhalten; bestehende Datensätze anhand der OSM-ID aktualisieren statt duplizieren.
@@ -64,7 +64,7 @@ MainActivity / Compose UI
 - `app/build/outputs/apk/debug/app-debug.apk`: frisch gebautes Debug-APK.
 - `app/build/test-results/testDebugUnitTest/`: Unit-Testberichte.
 - `app/build/outputs/`: weitere generierte APK- und Build-Metadaten.
-- `server/src/main/kotlin/de/towermapbw/server/Server.kt`: HTTPS-Account-API und dateibasierte SMTP-Konfiguration. Der Android-Client ist noch nicht angebunden; keine Konto- oder Sync-Funktion in der App behaupten, bis Login, Datenisolation und Datenabgleich umgesetzt sind.
+- `server/src/main/kotlin/de/towermapbw/server/Server.kt`: Kotlin/JVM-HTTPS-Account-API. Der Android-Client verwendet das separate Render-Deployment; lokale Serverdaten werden nicht automatisch in die gehostete Supabase-Datenbank migriert.
 
 ## Wichtige Verhaltensregeln
 

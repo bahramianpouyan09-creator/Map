@@ -638,7 +638,7 @@ private fun TowerMapApp(
                 var connectionFailureShown = false
                 while (true) {
                     try {
-                        val api = AccountApi(activeSession.serverUrl, activeSession.certificatePin)
+                        val api = AccountApi(activeSession.serverUrl)
                         val current = api.getAccountBackup(activeSession.token)
                         val saved = api.saveAccountBackup(
                             activeSession.token,
@@ -1085,7 +1085,7 @@ private fun TowerMapApp(
                                 scope.launch {
                                     var serverLogoutFailed = false
                                     try {
-                                        AccountApi(activeSession.serverUrl, activeSession.certificatePin)
+                                        AccountApi(activeSession.serverUrl)
                                             .logout(activeSession.token)
                                     } catch (_: java.io.IOException) {
                                         serverLogoutFailed = true

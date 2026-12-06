@@ -91,7 +91,7 @@ fun AccountScreen(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
-    val api = remember { AccountApi(AccountConfig.SERVER_URL, AccountConfig.CERTIFICATE_SHA256) }
+    val api = remember { AccountApi(AccountConfig.SERVER_URL) }
 
     Column(
         Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -114,7 +114,7 @@ fun AccountScreen(
             }
         }
         if (mode == AccountMode.LOGIN || mode == AccountMode.REGISTER) {
-            Text("Heimserver verbunden", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text("Gehosteter Account-Server", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
         when (mode) {
             AccountMode.LOGIN -> {
@@ -240,8 +240,8 @@ fun ProfileScreen(
     var savingPassword by remember { mutableStateOf(false) }
     var profileError by remember { mutableStateOf("") }
     var profileMessage by remember { mutableStateOf("") }
-    val api = remember(session.serverUrl, session.certificatePin) {
-        AccountApi(session.serverUrl, session.certificatePin)
+    val api = remember(session.serverUrl) {
+        AccountApi(session.serverUrl)
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {

@@ -11,60 +11,29 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONException
 import org.json.JSONObject
 import java.security.KeyStore
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
-import javax.net.ssl.SSLContext
-import javax.net.ssl.X509TrustManager
 
 data class AccountSession(
     val serverUrl: String,
-    val certificatePin: String,
     val token: String,
     val username: String,
     val email: String
 )
 
 object AccountConfig {
-    const val SERVER_URL = "https://192.168.178.24:9443"
-    const val CERTIFICATE_SHA256 = "5EDA124E447005BD200D701CFE5A40AF4395FC42C0BE3A7FEF6CAC1DEA5359B8"
+    const val SERVER_URL = "https://server-1-d1ab.onrender.com"
 }
 
-class AccountApi(serverUrl: String, certificatePin: String) {
+class AccountApi(serverUrl: String) {
     private val baseUrl = serverUrl.trim().trimEnd('/')
-    private val expectedFingerprint = certificatePin.replace(":", "").replace(" ", "").uppercase()
     private val client: OkHttpClient
 
     init {
         require(baseUrl.startsWith("https://")) { "Serveradresse muss mit https:// beginnen." }
-        require(expectedFingerprint.matches(Regex("[A-F0-9]{64}"))) { "Zertifikat-Fingerabdruck muss 64 Hex-Zeichen enthalten." }
-        val trustManager = object : X509TrustManager {
-            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-                throw java.security.cert.CertificateException("Client-Zertifikate werden nicht akzeptiert.")
-            }
-
-            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-                val certificate = chain?.firstOrNull()
-                    ?: throw java.security.cert.CertificateException("Server hat kein Zertifikat gesendet.")
-                certificate.checkValidity()
-                val actual = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
-                    .joinToString("") { "%02X".format(it) }
-                if (!MessageDigest.isEqual(actual.toByteArray(), expectedFingerprint.toByteArray())) {
-                    throw java.security.cert.CertificateException("Zertifikat-Fingerabdruck stimmt nicht überein.")
-                }
-            }
-
-            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        }
-        val sslContext = SSLContext.getInstance("TLS").apply {
-            init(null, arrayOf(trustManager), SecureRandom())
-        }
         client = OkHttpClient.Builder()
-            .sslSocketFactory(sslContext.socketFactory, trustManager)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .callTimeout(60, TimeUnit.SECONDS)
@@ -159,7 +128,6 @@ class AccountApi(serverUrl: String, certificatePin: String) {
 
     private fun JSONObject.toSession() = AccountSession(
         serverUrl = baseUrl,
-        certificatePin = expectedFingerprint,
         token = getString("token"),
         username = getString("username"),
         email = getString("email")
@@ -178,9 +146,13 @@ class AccountSessionStore(context: Context) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, getKey(), GCMParameterSpec(128, iv))
         val data = JSONObject(String(cipher.doFinal(ciphertext), Charsets.UTF_8))
+        val serverUrl = data.getString("serverUrl").trimEnd('/')
+        if (serverUrl != AccountConfig.SERVER_URL) {
+            clear()
+            return null
+        }
         return AccountSession(
-            serverUrl = data.getString("serverUrl"),
-            certificatePin = data.getString("certificatePin"),
+            serverUrl = serverUrl,
             token = data.getString("token"),
             username = data.getString("username"),
             email = data.getString("email")
@@ -192,7 +164,6 @@ class AccountSessionStore(context: Context) {
         cipher.init(Cipher.ENCRYPT_MODE, getKey())
         val plaintext = JSONObject()
             .put("serverUrl", session.serverUrl)
-            .put("certificatePin", session.certificatePin)
             .put("token", session.token)
             .put("username", session.username)
             .put("email", session.email)
