@@ -1,6 +1,7 @@
 package de.towermapbw
 
 import android.Manifest
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -137,6 +138,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.room.Room
@@ -173,6 +175,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -248,6 +251,19 @@ private data class AccountBackupSnapshot(
     val username: String,
     val email: String
 )
+private data class ImportedMapSettings(
+    val darkMode: Boolean?,
+    val mapStyle: MapStyle?,
+    val search: String?,
+    val onlyVisited: Boolean?,
+    val onlyNotVisited: Boolean?,
+    val onlyInteresting: Boolean?,
+    val structureFilter: String?,
+    val materialFilter: String?,
+    val objectTypeFilter: String?,
+    val minHeight: Double?,
+    val heightLimit: Double?
+)
 private const val DISABLED_PEAK_OBJECT_TYPE = "Berggipfel"
 private const val MAX_ACCOUNT_BACKUP_LENGTH = 45_000_000
 private val OBJECT_TYPES = listOf("Turm", "Sendeturm", "Aussichtspunkt", "Denkmal", "Brücke", "Bunker", "Industrieanlage", "Wasserturm", "Sonstiges", "Eigener Typ")
@@ -268,7 +284,7 @@ private fun defaultMarkerEmoji(type: String): String = when (type) {
     else -> "📍"
 }
 private enum class ExportFormat(val mime: String, val extension: String) {
-    CSV("text/csv", "csv"), GEOJSON("application/geo+json", "geojson"), KML("application/vnd.google-earth.kml+xml", "kml"), BACKUP("application/json", "json")
+    CSV("text/csv", "csv"), GEOJSON("application/geo+json", "geojson"), KML("application/vnd.google-earth.kml+xml", "kml"), BACKUP("application/json", "json"), MAP("application/json", "json")
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -320,6 +336,7 @@ private fun TowerMapApp(
     var deletingObjectType by remember { mutableStateOf<String?>(null) }
     var editingObjectType by remember { mutableStateOf<ObjectTypeDefinition?>(null) }
     var addingObjectType by remember { mutableStateOf(false) }
+    var pendingObjectTypeTower by remember { mutableStateOf<Tower?>(null) }
     val snackbar = remember { SnackbarHostState() }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -334,9 +351,23 @@ private fun TowerMapApp(
                 val input = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                     ?: error("Datei konnte nicht geöffnet werden")
                 val name = uri.lastPathSegment.orEmpty()
+                val importedSettings = TowerFileTransfer.parseMapSettings(input)
                 TowerFileTransfer.parseObjectTypes(input).forEach { repository.saveObjectType(it) }
                 val imported = TowerFileTransfer.parse(name, input)
                 imported.forEach { repository.saveImported(it) }
+                importedSettings?.let { settings ->
+                    settings.darkMode?.let(onDarkModeChange)
+                    settings.mapStyle?.let { mapStyle = it }
+                    settings.search?.let { search = it }
+                    settings.onlyVisited?.let { onlyVisited = it }
+                    settings.onlyNotVisited?.let { onlyNotVisited = it }
+                    settings.onlyInteresting?.let { onlyInteresting = it }
+                    settings.structureFilter?.let { structureFilter = it }
+                    settings.materialFilter?.let { materialFilter = it }
+                    settings.objectTypeFilter?.let { objectTypeFilter = it }
+                    settings.minHeight?.let { minHeight = it }
+                    settings.heightLimit?.let { heightLimit = it }
+                }
                 snackbar.showSnackbar("${imported.size} Objekte importiert")
             }.onFailure { snackbar.showSnackbar("Import fehlgeschlagen: ${it.message}") }
         }
@@ -351,11 +382,64 @@ private fun TowerMapApp(
                     ExportFormat.GEOJSON -> TowerFileTransfer.toGeoJson(data)
                     ExportFormat.KML -> TowerFileTransfer.toKml(data)
                     ExportFormat.BACKUP -> TowerFileTransfer.toBackup(data, objectTypeDefinitions)
+                    ExportFormat.MAP -> TowerFileTransfer.toShareableMap(
+                        data,
+                        objectTypeDefinitions,
+                        darkMode,
+                        mapStyle,
+                        search,
+                        onlyVisited,
+                        onlyNotVisited,
+                        onlyInteresting,
+                        structureFilter,
+                        materialFilter,
+                        objectTypeFilter,
+                        minHeight,
+                        heightLimit
+                    )
                 }
                 context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
                     ?: error("Datei konnte nicht angelegt werden")
-                snackbar.showSnackbar("Export gespeichert")
+                snackbar.showSnackbar(if (pendingExport == ExportFormat.MAP) "Karte gespeichert" else "Export gespeichert")
             }.onFailure { snackbar.showSnackbar("Export fehlgeschlagen: ${it.message}") }
+        }
+    }
+    val shareMap: () -> Unit = {
+        scope.launch {
+            runCatching {
+                val text = TowerFileTransfer.toShareableMap(
+                    towers,
+                    objectTypeDefinitions,
+                    darkMode,
+                    mapStyle,
+                    search,
+                    onlyVisited,
+                    onlyNotVisited,
+                    onlyInteresting,
+                    structureFilter,
+                    materialFilter,
+                    objectTypeFilter,
+                    minHeight,
+                    heightLimit
+                )
+                val file = withContext(Dispatchers.IO) {
+                    val directory = File(context.cacheDir, "shared")
+                    if (!directory.exists() && !directory.mkdirs()) {
+                        throw IOException("Freigabeordner konnte nicht erstellt werden")
+                    }
+                    File(directory, "karte.json").apply { writeText(text, Charsets.UTF_8) }
+                }
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newUri(context.contentResolver, "karte.json", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(sendIntent, "Karte teilen"))
+            }.onFailure {
+                snackbar.showSnackbar("Karte konnte nicht geteilt werden: ${it.message}")
+            }
         }
     }
     val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -364,6 +448,14 @@ private fun TowerMapApp(
 
     LaunchedEffect(Unit) {
         syncing = true
+        runCatching { installDefaultMap(context, repository) }
+            .onSuccess { imported ->
+                if (imported > 0) status = "$imported gemeinsame Kartenobjekte geladen"
+            }
+            .onFailure {
+                status = "Gemeinsame Karte konnte nicht geladen werden"
+                snackbar.showSnackbar("Gemeinsame Karte konnte nicht geladen werden: ${it.message}")
+            }
         runCatching { repository.syncOpenStreetMap() }
             .onSuccess { status = "$it OSM-Objekte synchronisiert" }
             .onFailure { status = "Offline: lokale Einträge verfügbar (${it.message.orEmpty().take(90)})" }
@@ -417,25 +509,22 @@ private fun TowerMapApp(
                 )
                 if (snapshot != latestSnapshot) return@collect
                 try {
-                    val settings = JSONObject()
-                        .put("dark_mode", snapshot.darkMode)
-                        .put("map_style", snapshot.mapStyle.name)
+                    val settings = TowerFileTransfer.mapSettingsJson(
+                        snapshot.darkMode,
+                        snapshot.mapStyle,
+                        snapshot.search,
+                        snapshot.onlyVisited,
+                        snapshot.onlyNotVisited,
+                        snapshot.onlyInteresting,
+                        snapshot.structureFilter,
+                        snapshot.materialFilter,
+                        snapshot.objectTypeFilter,
+                        snapshot.minHeight,
+                        snapshot.heightLimit
+                    )
                         .put("username", snapshot.username)
                         .put("email", snapshot.email)
                         .put("profile_image_uri", snapshot.avatarUri ?: JSONObject.NULL)
-                        .put(
-                            "map_filters",
-                            JSONObject()
-                                .put("search", snapshot.search)
-                                .put("only_visited", snapshot.onlyVisited)
-                                .put("only_not_visited", snapshot.onlyNotVisited)
-                                .put("only_interesting", snapshot.onlyInteresting)
-                                .put("structure", snapshot.structureFilter)
-                                .put("material", snapshot.materialFilter)
-                                .put("object_type", snapshot.objectTypeFilter)
-                                .put("min_height_m", snapshot.minHeight)
-                                .put("max_height_m", snapshot.heightLimit)
-                        )
                     val media = withContext(Dispatchers.IO) {
                         TowerFileTransfer.toMedia(context, snapshot)
                     }
@@ -866,6 +955,8 @@ private fun TowerMapApp(
                         OutlinedButton(onClick = { page = Page.TRASH }, modifier = Modifier.fillMaxWidth()) { Text("Papierkorb (${trash.size})") }
                         Text("Dateien", style = MaterialTheme.typography.titleMedium)
                         OutlinedButton(onClick = { importPicker.launch(arrayOf("text/*", "application/json", "application/geo+json", "application/vnd.google-earth.kml+xml", "*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Datei importieren") }
+                        OutlinedButton(onClick = shareMap, modifier = Modifier.fillMaxWidth()) { Text("Karte teilen") }
+                        OutlinedButton(onClick = { pendingExport = ExportFormat.MAP; exportPicker.launch("karte.json") }, modifier = Modifier.fillMaxWidth()) { Text("Karte als Datei speichern") }
                         OutlinedButton(onClick = { pendingExport = ExportFormat.CSV; exportPicker.launch("towermap-bw.csv") }, modifier = Modifier.fillMaxWidth()) { Text("CSV exportieren") }
                         OutlinedButton(onClick = { pendingExport = ExportFormat.GEOJSON; exportPicker.launch("towermap-bw.geojson") }, modifier = Modifier.fillMaxWidth()) { Text("GeoJSON exportieren") }
                         OutlinedButton(onClick = { pendingExport = ExportFormat.KML; exportPicker.launch("towermap-bw.kml") }, modifier = Modifier.fillMaxWidth()) { Text("KML exportieren") }
@@ -991,6 +1082,8 @@ private fun TowerMapApp(
             onDismiss = {
                 editingObjectType = null
                 addingObjectType = false
+                editTower = pendingObjectTypeTower
+                pendingObjectTypeTower = null
             },
             onSave = { draft, renamedFields ->
                 val typeName = draft.name.trim()
@@ -1015,6 +1108,14 @@ private fun TowerMapApp(
                             }.onSuccess {
                                 editingObjectType = null
                                 addingObjectType = false
+                                pendingObjectTypeTower?.let { tower ->
+                                    editTower = tower.copy(
+                                        objectType = typeName,
+                                        markerEmoji = defaultMarkerEmoji(typeName),
+                                        heightMeters = if (draft.heightEnabled) tower.heightMeters else null
+                                    )
+                                }
+                                pendingObjectTypeTower = null
                                 snackbar.showSnackbar("Objektart gespeichert")
                             }.onFailure {
                                 snackbar.showSnackbar("Objektart konnte nicht gespeichert werden: ${it.message}")
@@ -1033,6 +1134,12 @@ private fun TowerMapApp(
         onDismiss = { editTower = null; duplicateWarning = false; pendingSave = null },
         onPickLocation = { draft -> pendingLocationTower = draft; editTower = null; selectingLocation = true; page = Page.MAP },
         onPickPhotos = { draft -> editTower = draft; photoPicker.launch(arrayOf("image/*")) },
+        onCreateObjectType = { draft ->
+            pendingObjectTypeTower = draft
+            editTower = null
+            editingObjectType = ObjectTypeDefinition(name = "")
+            addingObjectType = true
+        },
         onSave = { draft ->
             scope.launch {
                 if (draft.name.isBlank() ||
@@ -1401,6 +1508,7 @@ private fun TowerEditorDialog(
     onDismiss: () -> Unit,
     onPickLocation: (Tower) -> Unit,
     onPickPhotos: (Tower) -> Unit,
+    onCreateObjectType: (Tower) -> Unit,
     onSave: (Tower) -> Unit
 ) {
     var draft by remember(tower.id, tower.updatedAt) { mutableStateOf(tower) }
@@ -1454,6 +1562,14 @@ private fun TowerEditorDialog(
                         },
                         label = { Text("Eigener Typ") }
                     )
+                }
+                OutlinedButton(
+                    onClick = { onCreateObjectType(draft) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Neue Objektart erstellen")
                 }
                 if (enteringCustomType) {
                     EditorField("Eigene Objektart", customTypeName) {
@@ -1682,6 +1798,35 @@ private fun locateUser(context: Context, map: MapLibreMap?) {
     }.onFailure { Toast.makeText(context, "Standort nicht verfügbar", Toast.LENGTH_SHORT).show() }
 }
 
+private suspend fun installDefaultMap(context: Context, repository: TowerRepository): Int {
+    val preferences = context.getSharedPreferences("default_map", Context.MODE_PRIVATE)
+    if (preferences.getBoolean("karte_v1_installed", false)) return 0
+
+    val input = context.assets.open("karte.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+    val objectTypes = TowerFileTransfer.parseObjectTypes(input)
+    val importedTowers = TowerFileTransfer.parse("karte.json", input)
+    check(importedTowers.isNotEmpty()) { "Die gemeinsame Karte enthält keine gültigen Objekte." }
+
+    objectTypes.forEach { repository.saveObjectType(it) }
+    val existingTowers = repository.getAll().toMutableList()
+    var importedCount = 0
+    importedTowers.forEach { tower ->
+        val alreadyExists = existingTowers.any { existing ->
+            (tower.osmId != null && existing.osmId == tower.osmId) ||
+                (existing.name.equals(tower.name, ignoreCase = true) &&
+                    kotlin.math.abs(existing.latitude - tower.latitude) < 0.00001 &&
+                    kotlin.math.abs(existing.longitude - tower.longitude) < 0.00001)
+        }
+        if (!alreadyExists) {
+            repository.saveImported(tower)
+            existingTowers.add(tower)
+            importedCount++
+        }
+    }
+    preferences.edit().putBoolean("karte_v1_installed", true).apply()
+    return importedCount
+}
+
 private object TowerFileTransfer {
     private const val MAX_ACCOUNT_BACKUP_MEDIA_BYTES = 20 * 1024 * 1024
     private const val MAX_ACCOUNT_BACKUP_IMAGE_BYTES = 2 * 1024 * 1024
@@ -1773,6 +1918,105 @@ private object TowerFileTransfer {
             .put("settings", settings)
             .put("media", media)
             .toString(2)
+
+    fun toShareableMap(
+        towers: List<Tower>,
+        objectTypes: List<ObjectTypeDefinition>,
+        darkMode: Boolean,
+        mapStyle: MapStyle,
+        search: String,
+        onlyVisited: Boolean,
+        onlyNotVisited: Boolean,
+        onlyInteresting: Boolean,
+        structureFilter: String,
+        materialFilter: String,
+        objectTypeFilter: String,
+        minHeight: Double,
+        heightLimit: Double
+    ): String = toBackup(
+        towers.map { it.copy(photoUris = "", deletedAt = null) },
+        objectTypes.filterNot { it.isDeleted || it.name == DISABLED_PEAK_OBJECT_TYPE },
+        mapSettingsJson(
+            darkMode,
+            mapStyle,
+            search,
+            onlyVisited,
+            onlyNotVisited,
+            onlyInteresting,
+            structureFilter,
+            materialFilter,
+            objectTypeFilter,
+            minHeight,
+            heightLimit
+        )
+    )
+
+    fun mapSettingsJson(
+        darkMode: Boolean,
+        mapStyle: MapStyle,
+        search: String,
+        onlyVisited: Boolean,
+        onlyNotVisited: Boolean,
+        onlyInteresting: Boolean,
+        structureFilter: String,
+        materialFilter: String,
+        objectTypeFilter: String,
+        minHeight: Double,
+        heightLimit: Double
+    ): JSONObject = JSONObject()
+        .put("dark_mode", darkMode)
+        .put("map_style", mapStyle.name)
+        .put(
+            "map_filters",
+            JSONObject()
+                .put("search", search)
+                .put("only_visited", onlyVisited)
+                .put("only_not_visited", onlyNotVisited)
+                .put("only_interesting", onlyInteresting)
+                .put("structure", structureFilter)
+                .put("material", materialFilter)
+                .put("object_type", objectTypeFilter)
+                .put("min_height_m", minHeight)
+                .put("max_height_m", heightLimit)
+        )
+
+    fun parseMapSettings(input: String): ImportedMapSettings? {
+        if (!input.trimStart().startsWith("{")) return null
+        val root = JSONObject(input)
+        if (root.optString("format") != "towermap-bw-backup-v1") return null
+        val settings = root.optJSONObject("settings") ?: return null
+        val filters = settings.optJSONObject("map_filters")
+        val minHeight = filters?.doubleInRangeOrNull("min_height_m")
+        val heightLimit = filters?.doubleInRangeOrNull("max_height_m")
+        val validRange = minHeight == null || heightLimit == null || minHeight <= heightLimit
+        return ImportedMapSettings(
+            darkMode = settings.booleanOrNull("dark_mode"),
+            mapStyle = settings.optString("map_style")
+                .takeIf(String::isNotBlank)
+                ?.let { name -> MapStyle.entries.firstOrNull { it.name == name } },
+            search = filters?.stringOrNull("search"),
+            onlyVisited = filters?.booleanOrNull("only_visited"),
+            onlyNotVisited = filters?.booleanOrNull("only_not_visited"),
+            onlyInteresting = filters?.booleanOrNull("only_interesting"),
+            structureFilter = filters?.stringOrNull("structure"),
+            materialFilter = filters?.stringOrNull("material"),
+            objectTypeFilter = filters?.stringOrNull("object_type"),
+            minHeight = minHeight.takeIf { validRange },
+            heightLimit = heightLimit.takeIf { validRange }
+        )
+    }
+
+    private fun JSONObject.booleanOrNull(key: String): Boolean? =
+        if (has(key) && !isNull(key)) optBoolean(key) else null
+
+    private fun JSONObject.stringOrNull(key: String): String? =
+        if (has(key) && !isNull(key)) optString(key) else null
+
+    private fun JSONObject.doubleInRangeOrNull(key: String): Double? {
+        if (!has(key) || isNull(key)) return null
+        val value = optDouble(key, Double.NaN)
+        return value.takeIf { it.isFinite() && it in 0.0..1000.0 }
+    }
 
     private fun isLocalImageUri(uri: String): Boolean {
         val scheme = Uri.parse(uri).scheme

@@ -9,11 +9,13 @@ Native Android app for mapping communication and broadcast towers in Baden-Wuert
 - OSM Overpass synchronization for mapped communication, mobile-phone, radio and television tower features inside the Baden-Wuerttemberg administrative area. Features tagged as power infrastructure are excluded. Objects with no mapped height remain height-unknown; no heights are inferred.
 - Automatic mountain-peak loading is currently disabled. Previously saved peak entries are retained in storage and backups, but hidden from the map, lists (including trash), statistics and object-type selection.
 - Room persistence for own towers, metadata, saved photo URIs, custom categories/colors/emoji markers/notes, favorites, visited/interesting status, soft deletion and change history.
-- Object-type management from the logo menu: configure which standard details appear per type, toggle height, and add, rename or remove custom fields. Long-press an object type to permanently delete it and all its objects. Custom fields are shown while editing and in object details. Height filters are shown only for height-enabled types.
+- A bundled shared starter map is installed on first launch for signed-in and guest users; it contains active, visible map objects and their needed object types, but no account/profile information, private notes or photos.
+- Object-type management from the logo menu or directly while adding/editing an object: configure which standard details appear per type, toggle height, and add, rename or remove custom fields. Long-press an object type to permanently delete it and all its objects. Custom fields are shown while editing and in object details. Height filters are shown only for height-enabled types.
 - Tower details, OSM source links, navigation intents, sharing, name/location duplicate warnings, statistics and height comparison.
 - User-created objects such as viewpoints, landmarks, bridges, bunkers and industrial sites, plus managed custom object types such as Lost Place; existing Room databases migrate without deleting saved entries.
 - Custom Sidequest map launcher icon and in-app brand mark.
 - CSV, GeoJSON, KML import/export and JSON backup export/import through Android's document picker.
+- `karte.json` export/share transfers active map objects, object types and map display/filter settings; it excludes account/profile data and device-specific photo URIs. Import the received file from Settings > Files > Import.
 - Dark and light appearance.
 - Settings screen for map-data refresh, EMF information, trash and file import/export actions previously in the overflow menu; account registration/login with email verification, gallery profile-picture cropping, username editing and password changes.
 
@@ -21,7 +23,7 @@ JSON file exports contain tower metadata, status, soft-delete markers and stored
 
 ## Data and attribution
 
-OSM tower information comes from OpenStreetMap via the public Overpass API and is stored with its OSM element URL. Completeness depends on community mapping and Overpass availability; missing fields are left blank. The app does not seed example towers or fabricate data. Please retain OpenStreetMap attribution when redistributing data.
+OSM tower information comes from OpenStreetMap via the public Overpass API and is stored with its OSM element URL. Completeness depends on community mapping and Overpass availability; missing fields are left blank. The app bundles a small set of user-provided map objects for new installations and does not fabricate data. Please retain OpenStreetMap attribution when redistributing data.
 
 Basemap providers have separate terms and attribution: OpenFreeMap/OpenStreetMap, Esri World Imagery/reference tiles, and OpenTopoMap. The app needs an internet connection to fetch OSM updates and uncached map tiles.
 
@@ -45,7 +47,7 @@ Passwords are never written to these files: authentication credentials remain in
 
 ## Updates and saved data
 
-App version 1.9.0 keeps the same application ID and Room database filename for updates. Room schemas migrate additively through version 6, including custom object information, configurable object-type details and object-type deletion markers; existing places, notes, favorites, photo references and change history are retained. The app does not enable destructive database migration fallback. The migration test seeds a schema-1 database and checks that its saved place and history survive. JSON backups include custom object fields and configured object types. Export a backup before reinstalling, changing signing keys or moving to another device.
+App version 1.9.1 keeps the same application ID and Room database filename for updates. Room schemas migrate additively through version 6, including custom object information, configurable object-type details and object-type deletion markers; existing places, notes, favorites, photo references and change history are retained. The app does not enable destructive database migration fallback. The migration test seeds a schema-1 database and checks that its saved place and history survive. JSON backups include custom object fields and configured object types. Export a backup before reinstalling, changing signing keys or moving to another device.
 
 ## Build in Android Studio
 
