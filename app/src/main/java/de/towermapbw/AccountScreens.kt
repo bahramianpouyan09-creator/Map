@@ -74,7 +74,7 @@ import java.security.MessageDigest
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private enum class AccountMode { LOGIN, REGISTER, VERIFY, RESET, RESET_COMPLETE }
+private enum class AccountMode { LOGIN, REGISTER, RESET, RESET_COMPLETE }
 
 @Composable
 fun AccountScreen(
@@ -101,7 +101,6 @@ fun AccountScreen(
             when (mode) {
                 AccountMode.LOGIN -> "Anmelden"
                 AccountMode.REGISTER -> "Konto erstellen"
-                AccountMode.VERIFY -> "E-Mail bestätigen"
                 AccountMode.RESET -> "Passwort zurücksetzen"
                 AccountMode.RESET_COMPLETE -> "Neues Passwort"
             },
@@ -126,29 +125,6 @@ fun AccountScreen(
                 OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("E-Mail") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
                 OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Passwort (mindestens 12 Zeichen)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
             }
-            AccountMode.VERIFY -> {
-                OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Bestätigungscode") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                TextButton(enabled = !busy, onClick = {
-                    val client = api
-                    busy = true
-                    scope.launch {
-                        try {
-                            message = client.resendVerification(email).optString("message")
-                        } catch (failure: IOException) {
-                            error = failure.message ?: "Code konnte nicht angefordert werden."
-                        } catch (failure: IllegalStateException) {
-                            error = failure.message ?: "Code konnte nicht angefordert werden."
-                        } catch (failure: IllegalArgumentException) {
-                            error = failure.message ?: "Code konnte nicht angefordert werden."
-                        } catch (failure: GeneralSecurityException) {
-                            error = failure.message ?: "TLS-Prüfung fehlgeschlagen."
-                        } catch (failure: JSONException) {
-                            error = failure.message ?: "Serverantwort ist ungültig."
-                        }
-                        busy = false
-                    }
-                }) { Text("Code erneut senden") }
-            }
             AccountMode.RESET -> {
                 OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("E-Mail") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
             }
@@ -170,11 +146,8 @@ fun AccountScreen(
                     when (mode) {
                         AccountMode.LOGIN -> onAuthenticated(client.login(identifier, password))
                         AccountMode.REGISTER -> {
-                            val result = client.register(username, email, password)
-                            message = result.optString("message")
-                            mode = AccountMode.VERIFY
+                            onAuthenticated(client.register(username, email, password))
                         }
-                        AccountMode.VERIFY -> onAuthenticated(client.verify(email, code))
                         AccountMode.RESET -> {
                             val result = client.requestPasswordReset(email)
                             message = result.optString("message")
@@ -205,8 +178,7 @@ fun AccountScreen(
             else Text(
                 when (mode) {
                     AccountMode.LOGIN -> "Anmelden"
-                    AccountMode.REGISTER -> "Registrieren und Code senden"
-                    AccountMode.VERIFY -> "Bestätigen"
+                    AccountMode.REGISTER -> "Registrieren"
                     AccountMode.RESET -> "Reset-Code senden"
                     AccountMode.RESET_COMPLETE -> "Passwort ändern"
                 }

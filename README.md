@@ -17,7 +17,7 @@ Native Android app for mapping communication and broadcast towers in Baden-Wuert
 - CSV, GeoJSON, KML import/export and JSON backup export/import through Android's document picker.
 - `karte.json` export/share transfers active map objects, object types, map display/filter settings and embedded copies of local object photos; it excludes account/profile data and device-specific photo URIs. Import the received file from Settings > Files > Import.
 - Dark and light appearance.
-- Settings screen for map-data refresh, EMF information, trash and file import/export actions previously in the overflow menu; account registration/login with email verification, gallery profile-picture cropping, username editing and password changes.
+- Settings screen for map-data refresh, EMF information, trash and file import/export actions previously in the overflow menu; direct account registration/login, gallery profile-picture cropping, username editing and password changes.
 
 CSV, GeoJSON and KML exports contain tower metadata and photo URI strings. The full JSON backup and shared `karte.json` embed local object-photo bytes as well as tower metadata and status; they do not include the separate change-history table. Remote photo URLs remain references.
 
@@ -37,7 +37,7 @@ In Settings, **Offline-Karte herunterladen** opens a map with a rectangular sele
 
 The Android app connects to the hosted account API at `https://server-1-d1ab.onrender.com`. Render provides HTTPS certificates, which the app validates using Android/OkHttp's standard trusted-certificate checks. Account forms do not ask for connection settings. Session tokens are encrypted with Android Keystore.
 
-The hosted service stores account credentials (BCrypt hashes), administrator roles, verification codes, sessions, per-account versioned JSON backups and the versioned shared map in the `sidequest` schema of Supabase Postgres. SMTP must be configured on the server for email verification and password recovery. The server's `/health` endpoint reports whether the service is running.
+The hosted service stores account credentials (BCrypt hashes), administrator roles, password-reset codes, sessions, per-account versioned JSON backups and the versioned shared map in the `sidequest` schema of Supabase Postgres. SMTP must be configured on the server for password recovery. Registration is completed directly without an email confirmation code. The server's `/health` endpoint reports whether the service is running.
 
 Set `SIDEQUEST_ADMIN_EMAIL` and `SIDEQUEST_ADMIN_PASSWORD` in the hosted server's environment settings to create or promote the administrator account; the server stores a BCrypt hash and never reads credentials from the app. The administrator's shared-map changes are published with revision checks. Other users can read that shared map without logging in, but only the server authorizes administrators to publish changes.
 

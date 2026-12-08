@@ -41,19 +41,11 @@ class AccountApi(serverUrl: String) {
             .build()
     }
 
-    suspend fun register(username: String, email: String, password: String) =
+    suspend fun register(username: String, email: String, password: String): AccountSession =
         post("/api/v1/auth/register", JSONObject()
             .put("username", username)
             .put("email", email)
-            .put("password", password))
-
-    suspend fun verify(email: String, code: String): AccountSession {
-        val reply = post("/api/v1/auth/verify", JSONObject().put("email", email).put("code", code))
-        return reply.toSession()
-    }
-
-    suspend fun resendVerification(email: String) =
-        post("/api/v1/auth/verification/resend", JSONObject().put("email", email))
+            .put("password", password)).toSession()
 
     suspend fun login(identifier: String, password: String): AccountSession {
         val reply = post("/api/v1/auth/login", JSONObject()
