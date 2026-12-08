@@ -900,6 +900,13 @@ private fun TowerMapApp(
                     label = { Text("Einstellungen") }, icon = { Icon(Icons.Default.Tune, null) }, selected = page == Page.SETTINGS,
                     onClick = { page = Page.SETTINGS; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp)
                 )
+                NavigationDrawerItem(
+                    label = { Text("Offline-Karte herunterladen") },
+                    icon = { Icon(Icons.Default.Download, null) },
+                    selected = false,
+                    onClick = { offlineMapDownloadOpen = true; scope.launch { drawerState.close() } },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
                 Spacer(Modifier.weight(1f))
                 Button(
                     onClick = {
@@ -1213,7 +1220,7 @@ private fun TowerMapApp(
                         Text("Offline-Bereiche: ${offlineAreas.size}")
                         Text("Offline-Kacheln verwenden den Straßen- oder Dunkel-Stil.")
                         OutlinedButton(
-                            enabled = networkAvailable && !syncing,
+                            enabled = !syncing,
                             onClick = { offlineMapDownloadOpen = true },
                             modifier = Modifier.fillMaxWidth()
                         ) {

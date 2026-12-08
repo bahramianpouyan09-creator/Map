@@ -47,7 +47,7 @@ The hosted database does not automatically contain accounts or backups from the 
 
 ## Updates and saved data
 
-App version 1.9.1 keeps the same application ID and Room database filename for updates. Room schemas migrate additively through version 8, including custom object information, configurable object-type details, object-type deletion markers, map scopes and stable map-object identifiers; existing places, notes, favorites, photo references and change history are retained. The app does not enable destructive database migration fallback. The migration test seeds a schema-1 database and checks that its saved place and history survive. JSON backups include custom object fields and configured object types. Export a backup before reinstalling, changing signing keys or moving to another device.
+App version 1.9.2 keeps the same application ID and Room database filename for updates. Room schemas migrate additively through version 8, including custom object information, configurable object-type details, object-type deletion markers, map scopes and stable map-object identifiers; existing places, notes, favorites, photo references and change history are retained. The app does not enable destructive database migration fallback. The migration test seeds a schema-1 database and checks that its saved place and history survive. JSON backups include custom object fields and configured object types. Export a backup before reinstalling, changing signing keys or moving to another device.
 
 ## Build in Android Studio
 

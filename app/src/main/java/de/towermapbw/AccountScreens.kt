@@ -124,6 +124,11 @@ fun AccountScreen(
                 OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), label = { Text("Benutzername") }, singleLine = true)
                 OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("E-Mail") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
                 OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Passwort (mindestens 12 Zeichen)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                Text(
+                    "Die Registrierung wird direkt abgeschlossen. Es ist kein Verifizierungs-Code nötig.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
             AccountMode.RESET -> {
                 OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("E-Mail") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
