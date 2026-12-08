@@ -72,7 +72,7 @@ class AccountApi(serverUrl: String) {
 
     suspend fun login(identifier: String, password: String): AccountSession {
         val reply = post("/api/v1/auth/login", JSONObject()
-            .put("usernameOrEmail", identifier)
+            .put("email", identifier)
             .put("password", password))
         return reply.toSession()
     }
