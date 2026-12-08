@@ -59,6 +59,9 @@ interface TowerDao {
     @Query("SELECT * FROM object_type_definitions ORDER BY name COLLATE NOCASE")
     fun observeObjectTypes(): Flow<List<ObjectTypeDefinition>>
 
+    @Query("SELECT * FROM object_type_definitions ORDER BY name COLLATE NOCASE")
+    suspend fun getObjectTypes(): List<ObjectTypeDefinition>
+
     @Query("SELECT * FROM object_type_definitions WHERE name = :name LIMIT 1")
     suspend fun getObjectType(name: String): ObjectTypeDefinition?
 
@@ -79,7 +82,7 @@ interface TowerDao {
     }
 }
 
-@Database(entities = [Tower::class, TowerChange::class, ObjectTypeDefinition::class], version = 6, exportSchema = true)
+@Database(entities = [Tower::class, TowerChange::class, ObjectTypeDefinition::class], version = 8, exportSchema = true)
 abstract class TowerDatabase : RoomDatabase() {
     abstract fun towerDao(): TowerDao
 
@@ -123,6 +126,19 @@ abstract class TowerDatabase : RoomDatabase() {
                 database.execSQL(
                     "ALTER TABLE object_type_definitions ADD COLUMN isDeleted INTEGER NOT NULL DEFAULT 0"
                 )
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE towers ADD COLUMN mapScope INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE towers ADD COLUMN syncId TEXT NOT NULL DEFAULT ''")
+                database.execSQL("UPDATE towers SET syncId = 'legacy:' || id WHERE syncId = ''")
             }
         }
     }

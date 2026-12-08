@@ -9,7 +9,7 @@ Native Android app for mapping communication and broadcast towers in Baden-Wuert
 - OSM Overpass synchronization for mapped communication, mobile-phone, radio and television tower features inside the Baden-Wuerttemberg administrative area. Features tagged as power infrastructure are excluded. Objects with no mapped height remain height-unknown; no heights are inferred.
 - Automatic mountain-peak loading is currently disabled. Previously saved peak entries are retained in storage and backups, but hidden from the map, lists (including trash), statistics and object-type selection.
 - Room persistence for own towers, metadata, saved photo URIs, custom categories/colors/emoji markers/notes, favorites, visited/interesting status, soft deletion and change history.
-- A bundled shared starter map is installed on first launch for signed-in and guest users; its objects are marked “Vorinstallierte Karte” and counted separately from user-created and OpenStreetMap entries. It contains active, visible map objects and their needed object types, but no account/profile information, private notes or photos.
+- The server stores one shared map. Administrators publish map changes for everyone; other users see updates automatically and cannot change the shared copy. Changes made by regular users in downloaded areas are saved only in their local map/account.
 - Object-type management from the logo menu or directly while adding/editing an object: configure which standard details appear per type, toggle height, and add, rename or remove custom fields. Long-press an object type to permanently delete it and all its objects. Custom fields are shown while editing and in object details. Height filters are shown only for height-enabled types.
 - Tower details, OSM source links, navigation intents, sharing, name/location duplicate warnings, statistics and height comparison.
 - User-created objects such as viewpoints, landmarks, bridges, bunkers and industrial sites, plus managed custom object types such as Lost Place; existing Room databases migrate without deleting saved entries.
@@ -23,29 +23,31 @@ CSV, GeoJSON and KML exports contain tower metadata and photo URI strings. The f
 
 ## Data and attribution
 
-OSM tower information comes from OpenStreetMap via the public Overpass API and is stored with its OSM element URL. Completeness depends on community mapping and Overpass availability; missing fields are left blank. The app bundles a small set of user-provided map objects for new installations and does not fabricate data. Please retain OpenStreetMap attribution when redistributing data.
+OSM tower information comes from OpenStreetMap via the public Overpass API and is stored with its OSM element URL. Completeness depends on community mapping and Overpass availability; missing fields are left blank. The app includes a small seed map that the administrator can initially publish to the shared server map; it is not installed as the shared source for regular users. Please retain OpenStreetMap attribution when redistributing data.
 
 Basemap providers have separate terms and attribution: OpenFreeMap/OpenStreetMap, Esri World Imagery/reference tiles, and OpenTopoMap. The app needs an internet connection to fetch OSM updates and uncached map tiles.
 
-## EMF and offline limitations
+## EMF and offline maps
 
 No verified, machine-readable public EMF measurement feed has been configured. The EMF action explains this and intentionally shows no measurements or calculated values. Do not treat tower locations as EMF measurements. A production EMF connector needs an identified public dataset, documented terms, timestamps, units, measurement/calculation provenance and a maintained endpoint.
 
-Tower records and user metadata are persisted locally and remain available offline. Basemap tiles are not packaged or downloaded as offline regions; offline map coverage is limited to tiles already cached by MapLibre. A complete offline tile-pack manager and a verified EMF provider are not included.
+In Settings, **Offline-Karte herunterladen** opens a map with a rectangular selection area. Pan or zoom the map to adjust the area, then download its tiles. The download is available for street/dark basemaps and limited to avoid oversized tile packs. Only after a region finishes downloading can a regular user add or edit places in that region; those edits remain personal and are never published to the shared map. The server remains the source of the shared map, and clients check for new shared revisions every 30 seconds when online.
 
 ## Account server
 
 The Android app connects to the hosted account API at `https://server-1-d1ab.onrender.com`. Render provides HTTPS certificates, which the app validates using Android/OkHttp's standard trusted-certificate checks. Account forms do not ask for connection settings. Session tokens are encrypted with Android Keystore.
 
-The hosted service stores account credentials (BCrypt hashes), verification codes, sessions and per-account versioned JSON backups in the `sidequest` schema of Supabase Postgres. SMTP must be configured on the server for email verification and password recovery. The server's `/health` endpoint reports whether the service is running.
+The hosted service stores account credentials (BCrypt hashes), administrator roles, verification codes, sessions, per-account versioned JSON backups and the versioned shared map in the `sidequest` schema of Supabase Postgres. SMTP must be configured on the server for email verification and password recovery. The server's `/health` endpoint reports whether the service is running.
 
-While signed in, the app automatically uploads a snapshot after map objects, object types, profile data or app settings change, and resumes syncing when network access returns. It includes Room objects (including trash, notes, custom fields, object-type definitions and photo references), map style, dark mode, map search/filters and the profile-image URI. Local profile and object photos are downscaled and embedded as WebP image data; remote photo URLs remain references. The profile picture is included as actual image bytes in the account backup, not only as a device-local URI.
+Set `SIDEQUEST_ADMIN_EMAIL` and `SIDEQUEST_ADMIN_PASSWORD` in the hosted server's environment settings to create or promote the administrator account; the server stores a BCrypt hash and never reads credentials from the app. The administrator's shared-map changes are published with revision checks. Other users can read that shared map without logging in, but only the server authorizes administrators to publish changes.
+
+While signed in, the app automatically uploads a private account backup after map objects, object types, profile data or app settings change, and resumes syncing when network access returns. It includes Room objects (including personal offline edits, trash, notes, custom fields, object-type definitions and photo references), map style, dark mode, map search/filters and the profile-image URI. Local profile and object photos are downscaled and embedded as WebP image data; remote photo URLs remain references. The profile picture is included as actual image bytes in the account backup, not only as a device-local URI.
 
 The hosted database does not automatically contain accounts or backups from the former local server. On upgrade, the app clears a saved session that points to the local server; sign in again or register an account on the hosted service. Local Room data remains on the device and is shared rather than isolated per account; automatic backup uploads the device's current map to the signed-in account. The separate change-history table is not included, and local image bytes are limited to 20 MiB per snapshot; inaccessible photo permissions or oversized backups are reported instead of silently omitted. Stored photo URI strings can still be device-specific. There is not yet a server-backup restore action.
 
 ## Updates and saved data
 
-App version 1.9.1 keeps the same application ID and Room database filename for updates. Room schemas migrate additively through version 6, including custom object information, configurable object-type details and object-type deletion markers; existing places, notes, favorites, photo references and change history are retained. The app does not enable destructive database migration fallback. The migration test seeds a schema-1 database and checks that its saved place and history survive. JSON backups include custom object fields and configured object types. Export a backup before reinstalling, changing signing keys or moving to another device.
+App version 1.9.1 keeps the same application ID and Room database filename for updates. Room schemas migrate additively through version 8, including custom object information, configurable object-type details, object-type deletion markers, map scopes and stable map-object identifiers; existing places, notes, favorites, photo references and change history are retained. The app does not enable destructive database migration fallback. The migration test seeds a schema-1 database and checks that its saved place and history survive. JSON backups include custom object fields and configured object types. Export a backup before reinstalling, changing signing keys or moving to another device.
 
 ## Build in Android Studio
 

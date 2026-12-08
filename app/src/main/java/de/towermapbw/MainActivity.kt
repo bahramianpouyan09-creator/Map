@@ -183,6 +183,9 @@ import de.towermapbw.data.visibleInfoFieldsForType
 import de.towermapbw.data.TowerDatabase
 import de.towermapbw.data.TowerRepository
 import de.towermapbw.data.MARKER_EMOJIS
+import de.towermapbw.data.MAP_SCOPE_PERSONAL
+import de.towermapbw.data.MAP_SCOPE_SHARED
+import de.towermapbw.data.MAP_SCOPE_LOCAL
 import de.towermapbw.map.MapStyle
 import de.towermapbw.map.TowerMapView
 import de.towermapbw.ui.SidequestMapTheme
@@ -207,7 +210,9 @@ class MainActivity : ComponentActivity() {
                 TowerDatabase.MIGRATION_2_3,
                 TowerDatabase.MIGRATION_3_4,
                 TowerDatabase.MIGRATION_4_5,
-                TowerDatabase.MIGRATION_5_6
+                TowerDatabase.MIGRATION_5_6,
+                TowerDatabase.MIGRATION_6_7,
+                TowerDatabase.MIGRATION_7_8
             )
             .build()
     }
@@ -250,6 +255,7 @@ class MainActivity : ComponentActivity() {
 
 private enum class Page { MAP, LIST, FAVORITES, STATS, TRASH, OBJECT_TYPES, SETTINGS, ACCOUNT, PROFILE }
 private data class CustomFieldDraft(val originalName: String?, val name: String)
+private data class SharedMapConflict(val revision: Long, val state: String)
 
 @Composable
 private fun rememberNetworkAvailability(context: Context): Boolean {
@@ -379,6 +385,11 @@ private fun TowerMapApp(
     var avatarUri by remember(avatarKey) { mutableStateOf(profilePreferences.getString(avatarKey, null)) }
     var syncing by remember { mutableStateOf(false) }
     var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
+    var sharedMapRevision by remember(session?.token) { mutableLongStateOf(-1L) }
+    var lastPublishedSharedMap by remember(session?.token) { mutableStateOf<String?>(null) }
+    var sharedMapConflict by remember(session?.token) { mutableStateOf<SharedMapConflict?>(null) }
+    var offlineAreas by remember { mutableStateOf(OfflineMapAreaStore.load(context)) }
+    var offlineMapDownloadOpen by remember { mutableStateOf(false) }
     var selectingLocation by remember { mutableStateOf(false) }
     var pendingLocationTower by remember { mutableStateOf<Tower?>(null) }
     var distanceMode by remember { mutableStateOf(false) }
@@ -394,6 +405,11 @@ private fun TowerMapApp(
     var addingObjectType by remember { mutableStateOf(false) }
     var pendingObjectTypeTower by remember { mutableStateOf<Tower?>(null) }
     val snackbar = remember { SnackbarHostState() }
+    fun canEditAt(latitude: Double, longitude: Double): Boolean =
+        session?.isAdmin == true || offlineAreas.any { it.contains(latitude, longitude) }
+    fun canEditTower(tower: Tower): Boolean = canEditAt(tower.latitude, tower.longitude)
+    fun withCurrentEditScope(tower: Tower): Tower =
+        tower.copy(mapScope = if (session?.isAdmin == true) MAP_SCOPE_SHARED else MAP_SCOPE_PERSONAL)
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.forEach { uri ->
@@ -408,11 +424,16 @@ private fun TowerMapApp(
                     ?: error("Datei konnte nicht geöffnet werden")
                 val name = uri.lastPathSegment.orEmpty()
                 val importedSettings = TowerFileTransfer.parseMapSettings(input)
-                TowerFileTransfer.parseObjectTypes(input).forEach { repository.saveObjectType(it) }
+                if (session?.isAdmin == true) {
+                    TowerFileTransfer.parseObjectTypes(input).forEach { repository.saveObjectType(it) }
+                }
                 val imported = withContext(Dispatchers.IO) {
                     TowerFileTransfer.parseWithMedia(context, name, input)
                 }
-                imported.forEach { repository.saveImported(it) }
+                val permittedImports = imported
+                    .filter(::canEditTower)
+                    .map { if (session?.isAdmin == true) it else it.copy(mapScope = MAP_SCOPE_PERSONAL) }
+                permittedImports.forEach { repository.saveImported(it) }
                 importedSettings?.let { settings ->
                     settings.darkMode?.let(onDarkModeChange)
                     settings.mapStyle?.let { mapStyle = it }
@@ -426,7 +447,11 @@ private fun TowerMapApp(
                     settings.minHeight?.let { minHeight = it }
                     settings.heightLimit?.let { heightLimit = it }
                 }
-                snackbar.showSnackbar("${imported.size} Objekte importiert")
+                val skipped = imported.size - permittedImports.size
+                snackbar.showSnackbar(
+                    if (skipped == 0) "${permittedImports.size} Objekte importiert"
+                    else "${permittedImports.size} Objekte importiert, $skipped außerhalb heruntergeladener Bereiche übersprungen"
+                )
             }.onFailure { snackbar.showSnackbar("Import fehlgeschlagen: ${it.message}") }
         }
     }
@@ -522,18 +547,101 @@ private fun TowerMapApp(
 
     LaunchedEffect(Unit) {
         syncing = true
-        runCatching { installDefaultMap(context, repository) }
-            .onSuccess { imported ->
-                if (imported > 0) status = "$imported gemeinsame Kartenobjekte geladen"
-            }
-            .onFailure {
-                status = "Gemeinsame Karte konnte nicht geladen werden"
-                snackbar.showSnackbar("Gemeinsame Karte konnte nicht geladen werden: ${it.message}")
-            }
         runCatching { repository.syncOpenStreetMap() }
             .onSuccess { status = "$it OSM-Objekte synchronisiert" }
             .onFailure { status = "Offline: lokale Einträge verfügbar (${it.message.orEmpty().take(90)})" }
         syncing = false
+    }
+
+    LaunchedEffect(session?.token, networkAvailable) {
+        if (!networkAvailable) {
+            status = "Offline: Serverkarte wird bei Verbindung aktualisiert."
+            return@LaunchedEffect
+        }
+        val api = AccountApi(AccountConfig.SERVER_URL)
+        while (true) {
+            try {
+                val remote = api.getSharedMap()
+                val revision = remote.optLong("revision", 0L)
+                val state = remote.optString("state").takeIf { it.isNotBlank() && it != "null" }
+                if (state == null && session?.isAdmin == true && revision == 0L) {
+                    installDefaultMap(context, repository)
+                    val initialMap = sharedMapSnapshot(context, repository)
+                    val saved = api.saveSharedMap(session.token, revision, initialMap)
+                    sharedMapRevision = saved.optLong("revision", 1L)
+                    lastPublishedSharedMap = initialMap
+                    status = "Gemeinsame Karte veröffentlicht."
+                } else if (state != null && (sharedMapRevision < 0L || revision > sharedMapRevision)) {
+                    val localMap = if (session?.isAdmin == true && lastPublishedSharedMap != null) {
+                        sharedMapSnapshot(context, repository)
+                    } else null
+                    if (localMap != null && localMap != lastPublishedSharedMap) {
+                        sharedMapConflict = SharedMapConflict(revision, state)
+                        status = "Serverkarte wurde geändert; lokale Admin-Änderungen wurden nicht überschrieben."
+                    } else {
+                        val sharedTowers = withContext(Dispatchers.IO) {
+                            TowerFileTransfer.parseWithMedia(context, "shared-map.json", state)
+                        }
+                        val sharedTypes = TowerFileTransfer.parseObjectTypes(state)
+                        repository.replaceSharedMap(sharedTowers, sharedTypes)
+                        sharedMapRevision = revision
+                        sharedMapConflict = null
+                        lastPublishedSharedMap = if (session?.isAdmin == true) {
+                            sharedMapSnapshot(context, repository)
+                        } else null
+                        status = "Gemeinsame Karte aktualisiert (Version $revision)."
+                    }
+                } else if (sharedMapRevision < 0L) {
+                    sharedMapRevision = revision
+                }
+            } catch (failure: java.io.IOException) {
+                status = "Gemeinsame Karte offline: ${failure.message.orEmpty().take(60)}"
+            } catch (failure: IllegalStateException) {
+                status = "Gemeinsame Karte konnte nicht geladen werden: ${failure.message.orEmpty().take(60)}"
+            } catch (failure: IllegalArgumentException) {
+                status = "Gemeinsame Karte enthält ungültige Daten."
+                snackbar.showSnackbar("Gemeinsame Karte konnte nicht angewendet werden: ${failure.message}")
+            } catch (failure: org.json.JSONException) {
+                status = "Gemeinsame Karte enthält ungültige Daten."
+                snackbar.showSnackbar("Gemeinsame Karte konnte nicht gelesen werden: ${failure.message}")
+            } catch (failure: SecurityException) {
+                status = "Gemeinsame Karte enthält nicht zugängliche Fotos."
+                snackbar.showSnackbar("Gemeinsame Karte konnte nicht angewendet werden: Fotozugriff fehlt.")
+            }
+            delay(30_000)
+        }
+    }
+
+    LaunchedEffect(session?.token, session?.isAdmin, networkAvailable, sharedMapRevision, sharedMapConflict, towers, trash, objectTypeDefinitions) {
+        val administrator = session?.takeIf { it.isAdmin } ?: return@LaunchedEffect
+        if (!networkAvailable || sharedMapRevision < 0L || sharedMapConflict != null) return@LaunchedEffect
+        delay(1500)
+        try {
+            val mapState = sharedMapSnapshot(context, repository)
+            if (mapState == lastPublishedSharedMap) return@LaunchedEffect
+            val saved = AccountApi(administrator.serverUrl).saveSharedMap(
+                administrator.token,
+                sharedMapRevision,
+                mapState
+            )
+            sharedMapRevision = saved.optLong("revision", sharedMapRevision + 1L)
+            lastPublishedSharedMap = mapState
+            status = "Gemeinsame Karte veröffentlicht (Version $sharedMapRevision)."
+        } catch (failure: java.io.IOException) {
+            status = "Serverkarte konnte nicht veröffentlicht werden: ${failure.message.orEmpty().take(60)}"
+        } catch (failure: IllegalStateException) {
+            status = "Serverkarte konnte nicht veröffentlicht werden: ${failure.message.orEmpty().take(60)}"
+            snackbar.showSnackbar("Serverkarte konnte nicht veröffentlicht werden. Bitte Synchronisierung prüfen.")
+        } catch (failure: IllegalArgumentException) {
+            status = "Serverkarte ist zu groß oder ungültig."
+            snackbar.showSnackbar("Serverkarte konnte nicht veröffentlicht werden: ${failure.message}")
+        } catch (failure: SecurityException) {
+            status = "Serverkarte enthält nicht zugängliche Fotos."
+            snackbar.showSnackbar("Serverkarte konnte nicht veröffentlicht werden: Fotozugriff fehlt.")
+        } catch (failure: org.json.JSONException) {
+            status = "Serverkarte enthält ungültige Daten."
+            snackbar.showSnackbar("Serverkarte konnte nicht veröffentlicht werden: ${failure.message}")
+        }
     }
 
     var lastSavedBackup by remember(session?.token) { mutableStateOf<String?>(null) }
@@ -780,7 +888,7 @@ private fun TowerMapApp(
                     label = { Text("Statistik") }, icon = { Icon(Icons.Default.BarChart, null) }, selected = page == Page.STATS,
                     onClick = { page = Page.STATS; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp)
                 )
-                NavigationDrawerItem(
+                if (session?.isAdmin == true) NavigationDrawerItem(
                     label = { Text("Objektarten verwalten") }, icon = { Icon(Icons.Default.Tune, null) }, selected = page == Page.OBJECT_TYPES,
                     onClick = { page = Page.OBJECT_TYPES; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp)
                 )
@@ -882,8 +990,19 @@ private fun TowerMapApp(
             }
         },
         floatingActionButton = {
-            if (page == Page.LIST || page == Page.FAVORITES) FloatingActionButton(onClick = {
-                editTower = Tower(name = "", objectType = "Turm", markerEmoji = defaultMarkerEmoji("Turm"), latitude = 48.55, longitude = 9.0)
+            if ((page == Page.LIST || page == Page.FAVORITES) && (session?.isAdmin == true || offlineAreas.isNotEmpty())) FloatingActionButton(onClick = {
+                val area = offlineAreas.firstOrNull()
+                val center = mapRef?.cameraPosition?.target
+                val latitude = if (session?.isAdmin == true) center?.latitude ?: 48.55 else (area!!.south + area.north) / 2.0
+                val longitude = if (session?.isAdmin == true) center?.longitude ?: 9.0 else (area!!.west + area.east) / 2.0
+                editTower = Tower(
+                    name = "",
+                    objectType = "Turm",
+                    markerEmoji = defaultMarkerEmoji("Turm"),
+                    latitude = latitude,
+                    longitude = longitude,
+                    mapScope = if (session?.isAdmin == true) MAP_SCOPE_SHARED else MAP_SCOPE_PERSONAL
+                )
             }, shape = RoundedCornerShape(16.dp)) { Icon(Icons.Default.Add, "Objekt hinzufügen") }
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -907,9 +1026,15 @@ private fun TowerMapApp(
                         onTowerSelected = { selectedTower = it },
                         onMapTapped = { lat, lon ->
                             if (selectingLocation && pendingLocationTower != null) {
-                                pendingLocationTower?.let { editTower = it.copy(latitude = lat, longitude = lon) }
-                                pendingLocationTower = null
-                                selectingLocation = false
+                                if (canEditAt(lat, lon)) {
+                                    pendingLocationTower?.let { editTower = it.copy(latitude = lat, longitude = lon) }
+                                    pendingLocationTower = null
+                                    selectingLocation = false
+                                } else {
+                                    scope.launch {
+                                        snackbar.showSnackbar("Bearbeiten ist nur in heruntergeladenen Offline-Bereichen möglich.")
+                                    }
+                                }
                             } else if (distanceMode) {
                                 val start = distanceStart
                                 if (start == null) {
@@ -969,11 +1094,32 @@ private fun TowerMapApp(
                         ) {
                             Icon(Icons.Default.MyLocation, contentDescription = "Zum eigenen Standort")
                         }
-                        FloatingActionButton(
-                            onClick = { editTower = Tower(name = "", objectType = "Turm", markerEmoji = defaultMarkerEmoji("Turm"), latitude = 48.55, longitude = 9.0) },
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Icon(Icons.Default.Add, "Objekt hinzufügen")
+                        if (session?.isAdmin == true || offlineAreas.isNotEmpty()) {
+                            FloatingActionButton(
+                                onClick = {
+                                    val center = mapRef?.cameraPosition?.target
+                                    val area = offlineAreas.firstOrNull()
+                                    val latitude = center?.latitude ?: area?.let { (it.south + it.north) / 2.0 } ?: 48.55
+                                    val longitude = center?.longitude ?: area?.let { (it.west + it.east) / 2.0 } ?: 9.0
+                                    if (canEditAt(latitude, longitude)) {
+                                        editTower = Tower(
+                                            name = "",
+                                            objectType = "Turm",
+                                            markerEmoji = defaultMarkerEmoji("Turm"),
+                                            latitude = latitude,
+                                            longitude = longitude,
+                                            mapScope = if (session?.isAdmin == true) MAP_SCOPE_SHARED else MAP_SCOPE_PERSONAL
+                                        )
+                                    } else {
+                                        scope.launch {
+                                            snackbar.showSnackbar("Zum Bearbeiten zuerst den angezeigten Bereich offline herunterladen.")
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Icon(Icons.Default.Add, "Objekt hinzufügen")
+                            }
                         }
                     }
                     if (selectingLocation || distanceText.isNotBlank()) Column(
@@ -1029,8 +1175,20 @@ private fun TowerMapApp(
                     items(visibleTrash, key = { it.id }) { tower ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) { Text(tower.name); Text("${tower.latitude}, ${tower.longitude}", style = MaterialTheme.typography.bodySmall) }
-                            IconButton(onClick = { scope.launch { repository.restore(tower); snackbar.showSnackbar("Eintrag wiederhergestellt") } }) { Icon(Icons.Default.Restore, "Wiederherstellen") }
-                            IconButton(onClick = { permanentlyDeleting = tower }) { Icon(Icons.Default.Delete, "Endgültig löschen") }
+                            if (canEditTower(tower)) {
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        repository.restore(
+                                            if (session?.isAdmin == true) tower
+                                            else tower.copy(mapScope = MAP_SCOPE_PERSONAL)
+                                        )
+                                        snackbar.showSnackbar("Eintrag wiederhergestellt")
+                                    }
+                                }) { Icon(Icons.Default.Restore, "Wiederherstellen") }
+                            }
+                            if (session?.isAdmin == true || tower.mapScope == MAP_SCOPE_PERSONAL) {
+                                IconButton(onClick = { permanentlyDeleting = tower }) { Icon(Icons.Default.Delete, "Endgültig löschen") }
+                            }
                         }
                     }
                     }
@@ -1045,6 +1203,111 @@ private fun TowerMapApp(
                             Text(if (darkMode) "Light Mode" else "Dark Mode")
                         }
                         Text("Daten", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (session?.isAdmin == true) {
+                                "Administrator: Kartenänderungen werden für alle Nutzer veröffentlicht."
+                            } else {
+                                "Gemeinsame Karte: nur lesbar. Eigene Änderungen sind nur in heruntergeladenen Bereichen möglich."
+                            }
+                        )
+                        Text("Offline-Bereiche: ${offlineAreas.size}")
+                        Text("Offline-Kacheln verwenden den Straßen- oder Dunkel-Stil.")
+                        OutlinedButton(
+                            enabled = networkAvailable && !syncing,
+                            onClick = { offlineMapDownloadOpen = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Download, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Offline-Karte herunterladen")
+                        }
+                        if (session?.isAdmin == true && sharedMapConflict != null) {
+                            Text(
+                                "Eine andere Admin-Sitzung hat die Serverkarte geändert. Wähle, welche Version gelten soll.",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            OutlinedButton(
+                                enabled = networkAvailable && !syncing,
+                                onClick = {
+                                    scope.launch {
+                                        val pending = sharedMapConflict ?: return@launch
+                                        try {
+                                            val sharedTowers = withContext(Dispatchers.IO) {
+                                                TowerFileTransfer.parseWithMedia(context, "shared-map.json", pending.state)
+                                            }
+                                            val sharedTypes = TowerFileTransfer.parseObjectTypes(pending.state)
+                                            repository.replaceSharedMap(sharedTowers, sharedTypes)
+                                            sharedMapRevision = pending.revision
+                                            lastPublishedSharedMap = sharedMapSnapshot(context, repository)
+                                            sharedMapConflict = null
+                                            snackbar.showSnackbar("Serverstand übernommen.")
+                                        } catch (failure: java.io.IOException) {
+                                            snackbar.showSnackbar("Serverstand konnte nicht geladen werden: ${failure.message}")
+                                        } catch (failure: IllegalStateException) {
+                                            snackbar.showSnackbar("Serverstand konnte nicht übernommen werden: ${failure.message}")
+                                        } catch (failure: IllegalArgumentException) {
+                                            snackbar.showSnackbar("Serverstand enthält ungültige Daten: ${failure.message}")
+                                        } catch (failure: org.json.JSONException) {
+                                            snackbar.showSnackbar("Serverstand ist ungültig: ${failure.message}")
+                                        } catch (failure: SecurityException) {
+                                            snackbar.showSnackbar("Serverstand enthält nicht zugängliche Fotos.")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Serverstand übernehmen (lokale Änderungen verwerfen)") }
+                            OutlinedButton(
+                                enabled = networkAvailable && !syncing,
+                                onClick = {
+                                    scope.launch {
+                                        val pending = sharedMapConflict ?: return@launch
+                                        val administrator = session?.takeIf { it.isAdmin } ?: return@launch
+                                        try {
+                                            val state = sharedMapSnapshot(context, repository)
+                                            val saved = AccountApi(administrator.serverUrl).saveSharedMap(
+                                                administrator.token,
+                                                pending.revision,
+                                                state
+                                            )
+                                            sharedMapRevision = saved.optLong("revision", pending.revision + 1L)
+                                            lastPublishedSharedMap = state
+                                            sharedMapConflict = null
+                                            snackbar.showSnackbar("Lokale Admin-Änderungen veröffentlicht.")
+                                        } catch (failure: java.io.IOException) {
+                                            snackbar.showSnackbar("Änderungen konnten nicht veröffentlicht werden: ${failure.message}")
+                                        } catch (failure: IllegalStateException) {
+                                            val latest = try {
+                                                AccountApi(administrator.serverUrl).getSharedMap()
+                                            } catch (refreshFailure: java.io.IOException) {
+                                                snackbar.showSnackbar("Serverstand konnte nicht aktualisiert werden: ${refreshFailure.message}")
+                                                return@launch
+                                            } catch (refreshFailure: IllegalStateException) {
+                                                snackbar.showSnackbar("Serverstand konnte nicht aktualisiert werden: ${refreshFailure.message}")
+                                                return@launch
+                                            }
+                                            val latestState = latest.optString("state")
+                                                .takeIf { it.isNotBlank() && it != "null" }
+                                            if (latestState != null) {
+                                                sharedMapConflict = SharedMapConflict(
+                                                    latest.optLong("revision", pending.revision),
+                                                    latestState
+                                                )
+                                                snackbar.showSnackbar("Serverstand hat sich erneut geändert. Bitte erneut auswählen.")
+                                            } else {
+                                                snackbar.showSnackbar("Serverkarte enthält keinen Stand zum Übernehmen.")
+                                            }
+                                        } catch (failure: IllegalArgumentException) {
+                                            snackbar.showSnackbar("Änderungen sind ungültig: ${failure.message}")
+                                        } catch (failure: org.json.JSONException) {
+                                            snackbar.showSnackbar("Änderungen konnten nicht serialisiert werden: ${failure.message}")
+                                        } catch (failure: SecurityException) {
+                                            snackbar.showSnackbar("Änderungen enthalten nicht zugängliche Fotos.")
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Lokale Änderungen veröffentlichen") }
+                        }
                         OutlinedButton(enabled = !syncing, onClick = {
                             scope.launch {
                                 syncing = true
@@ -1284,25 +1547,33 @@ private fun TowerMapApp(
         },
         onSave = { draft ->
             scope.launch {
-                if (draft.name.isBlank() ||
-                    draft.objectType.isBlank() ||
-                    draft.objectType == "Eigener Typ" ||
-                    draft.latitude !in -90.0..90.0 ||
-                    draft.longitude !in -180.0..180.0
+                val scopedDraft = withCurrentEditScope(draft)
+                val original = editTower
+                if (session?.isAdmin != true &&
+                    (!canEditTower(scopedDraft) || (original != null && original.id != 0L && !canEditTower(original)))
+                ) {
+                    snackbar.showSnackbar("Bearbeiten ist nur innerhalb heruntergeladener Offline-Bereiche möglich.")
+                    return@launch
+                }
+                if (scopedDraft.name.isBlank() ||
+                    scopedDraft.objectType.isBlank() ||
+                    scopedDraft.objectType == "Eigener Typ" ||
+                    scopedDraft.latitude !in -90.0..90.0 ||
+                    scopedDraft.longitude !in -180.0..180.0
                 ) {
                     snackbar.showSnackbar("Name, Objektart und gültige Koordinaten sind erforderlich")
                     return@launch
                 }
-                val matches = if (draft.id == 0L) {
-                    (repository.nearby(draft.latitude, draft.longitude) + repository.getAll().filter { it.name.trim().equals(draft.name.trim(), true) })
+                val matches = if (scopedDraft.id == 0L) {
+                    (repository.nearby(scopedDraft.latitude, scopedDraft.longitude) + repository.getAll().filter { it.name.trim().equals(scopedDraft.name.trim(), true) })
                         .distinctBy { it.id }
                 } else emptyList()
                 if (matches.isNotEmpty() && pendingSave == null) {
-                    pendingSave = draft
+                    pendingSave = scopedDraft
                     duplicateWarningText = "Ähnliche oder nahe Einträge: ${matches.joinToString { it.name }}. Trotzdem speichern?"
                     duplicateWarning = true
                 } else {
-                    repository.save(draft)
+                    repository.save(scopedDraft)
                     editTower = null
                     pendingSave = null
                     snackbar.showSnackbar("Turm gespeichert")
@@ -1375,10 +1646,24 @@ private fun TowerMapApp(
         TowerDetailDialog(
             tower = selectedTower!!,
             objectTypeDefinitions = objectTypeDefinitions,
+            editable = canEditTower(selectedTower!!),
+            deletable = session?.isAdmin == true || selectedTower!!.isCustom,
             onDismiss = { selectedTower = null },
             onEdit = { editTower = it; selectedTower = null },
-            onDelete = { tower -> scope.launch { repository.delete(tower); selectedTower = null; snackbar.showSnackbar("In Papierkorb verschoben") } },
-            onUpdate = { updated -> scope.launch { repository.save(updated); selectedTower = updated } },
+            onDelete = { tower ->
+                scope.launch {
+                    repository.delete(if (session?.isAdmin == true) tower else tower.copy(mapScope = MAP_SCOPE_PERSONAL))
+                    selectedTower = null
+                    snackbar.showSnackbar("In Papierkorb verschoben")
+                }
+            },
+            onUpdate = { updated ->
+                scope.launch {
+                    val localChange = if (session?.isAdmin == true) updated else updated.copy(mapScope = MAP_SCOPE_PERSONAL)
+                    repository.save(localChange)
+                    selectedTower = localChange
+                }
+            },
             onNavigate = { tower ->
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${tower.latitude},${tower.longitude}"))
                 runCatching { context.startActivity(intent) }.onFailure { Toast.makeText(context, "Keine Navigations-App verfügbar", Toast.LENGTH_SHORT).show() }
@@ -1399,6 +1684,16 @@ private fun TowerMapApp(
         title = { Text("EMF-Daten") },
         text = { Text("Es ist keine verifizierte, maschinenlesbare öffentliche EMF-Messdatenquelle für diese Karte konfiguriert. Daher werden keine Messwerte oder berechneten Werte angezeigt. Messungen und Berechnungen müssen getrennt und mit Quelle, Zeitpunkt und Methode ausgewiesen werden.") },
         confirmButton = { TextButton(onClick = { showEmfInfo = false }) { Text("Schließen") } }
+    )
+
+    if (offlineMapDownloadOpen) OfflineMapDownloadDialog(
+        mapStyleUrl = mapStyle.styleJson.takeIf { it.startsWith("http") } ?: MapStyle.STREET.styleJson,
+        onDismiss = { offlineMapDownloadOpen = false },
+        onDownloaded = {
+            offlineAreas = OfflineMapAreaStore.load(context)
+            if (!mapStyle.styleJson.startsWith("http")) mapStyle = MapStyle.STREET
+            status = "Offline-Kartenbereich vollständig heruntergeladen."
+        }
     )
 }
 
@@ -1944,6 +2239,8 @@ private fun customInfoEntries(value: String): List<Pair<String, String>> =
 private fun TowerDetailDialog(
     tower: Tower,
     objectTypeDefinitions: List<ObjectTypeDefinition>,
+    editable: Boolean,
+    deletable: Boolean,
     onDismiss: () -> Unit,
     onEdit: (Tower) -> Unit,
     onDelete: (Tower) -> Unit,
@@ -1984,21 +2281,30 @@ private fun TowerDetailDialog(
                     .forEach { (label, value) -> TowerInfo(label, value) }
                 if ("notes" in visibleInfoFields && tower.notes.isNotBlank()) TowerInfo("Notizen", tower.notes)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(tower.favorite, { onUpdate(tower.copy(favorite = !tower.favorite)) }, label = { Text("Favorit") })
-                    FilterChip(tower.visited, { onUpdate(tower.copy(visited = !tower.visited)) }, label = { Text("Besucht") })
-                    FilterChip(tower.interesting, { onUpdate(tower.copy(interesting = !tower.interesting)) }, label = { Text("Interessant") })
+                    FilterChip(tower.favorite, { onUpdate(tower.copy(favorite = !tower.favorite)) }, enabled = editable, label = { Text("Favorit") })
+                    FilterChip(tower.visited, { onUpdate(tower.copy(visited = !tower.visited)) }, enabled = editable, label = { Text("Besucht") })
+                    FilterChip(tower.interesting, { onUpdate(tower.copy(interesting = !tower.interesting)) }, enabled = editable, label = { Text("Interessant") })
                 }
                 val images = tower.photoUris.lines().filter { it.startsWith("content://") || it.startsWith("https://") || it.startsWith("http://") }
                 images.forEach { image -> AsyncImage(model = image, contentDescription = "Foto zu ${tower.objectType}", modifier = Modifier.fillMaxWidth().height(170.dp)) }
                 if (images.isEmpty()) Text("Keine Fotos", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!editable) Text(
+                    "Zum Bearbeiten zuerst diesen Bereich offline herunterladen.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
-        confirmButton = { TextButton(onClick = { onEdit(tower) }) { Icon(Icons.Default.Edit, null); Text("Bearbeiten") } },
+        confirmButton = {
+            if (editable) TextButton(onClick = { onEdit(tower) }) {
+                Icon(Icons.Default.Edit, null)
+                Text("Bearbeiten")
+            }
+        },
         dismissButton = {
             Row {
                 TextButton(onClick = { onNavigate(tower) }) { Icon(Icons.Default.Directions, null); Text("Route") }
                 TextButton(onClick = { onShare(tower) }) { Icon(Icons.Default.Share, null); Text("Teilen") }
-                if (tower.isCustom) TextButton(onClick = { onDelete(tower) }) { Icon(Icons.Default.Delete, null); Text("Löschen") }
+                if (editable && deletable) TextButton(onClick = { onDelete(tower) }) { Icon(Icons.Default.Delete, null); Text("Löschen") }
             }
         }
     )
@@ -2072,6 +2378,29 @@ private fun locateUser(context: Context, map: MapLibreMap?) {
     }.onFailure { Toast.makeText(context, "Standort nicht verfügbar", Toast.LENGTH_SHORT).show() }
 }
 
+private suspend fun sharedMapSnapshot(context: Context, repository: TowerRepository, definitions: List<ObjectTypeDefinition>? = null): String {
+    val towers = repository.getAll().filter { it.deletedAt == null }
+    val objectTypes = definitions ?: repository.getObjectTypes()
+    return withContext(Dispatchers.IO) {
+        TowerFileTransfer.toShareableMap(
+            context,
+            towers,
+            objectTypes,
+            true,
+            MapStyle.DARK,
+            "",
+            false,
+            false,
+            false,
+            "",
+            "",
+            emptySet(),
+            0.0,
+            1000.0
+        )
+    }
+}
+
 private suspend fun installDefaultMap(context: Context, repository: TowerRepository): Int {
     val preferences = context.getSharedPreferences("default_map", Context.MODE_PRIVATE)
     val wasInstalled = preferences.getBoolean("karte_v1_installed", false)
@@ -2081,7 +2410,7 @@ private suspend fun installDefaultMap(context: Context, repository: TowerReposit
     val input = context.assets.open("karte.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
     val objectTypes = TowerFileTransfer.parseObjectTypes(input)
     val importedTowers = TowerFileTransfer.parse("karte.json", input)
-        .map { it.copy(source = PREINSTALLED_MAP_SOURCE) }
+        .map { it.copy(source = PREINSTALLED_MAP_SOURCE, mapScope = MAP_SCOPE_SHARED) }
     check(importedTowers.isNotEmpty()) { "Die gemeinsame Karte enthält keine gültigen Objekte." }
 
     objectTypes.forEach { repository.saveObjectType(it) }
@@ -2659,7 +2988,9 @@ private object TowerFileTransfer {
         .put("favorite", tower.favorite).put("visited", tower.visited).put("interesting", tower.interesting)
         .put("category", tower.category).put("custom_color", tower.customColor ?: JSONObject.NULL).put("notes", tower.notes)
         .put("custom_info", tower.customInfo)
-        .put("is_custom", tower.isCustom).put("osm_id", tower.osmId ?: JSONObject.NULL).put("deleted_at", tower.deletedAt ?: JSONObject.NULL)
+        .put("is_custom", tower.isCustom).put("osm_id", tower.osmId ?: JSONObject.NULL)
+        .put("deleted_at", tower.deletedAt ?: JSONObject.NULL).put("map_scope", tower.mapScope)
+        .put("sync_id", tower.syncId)
 
     private fun towerFromProperties(properties: JSONObject, longitude: Double? = null, latitude: Double? = null): Tower? {
         val lat = latitude ?: properties.optDouble("latitude", Double.NaN)
@@ -2678,7 +3009,9 @@ private object TowerFileTransfer {
             category = properties.optString("category"), customColor = properties.optInt("custom_color").takeIf { properties.has("custom_color") && !properties.isNull("custom_color") },
             notes = properties.optString("notes"), customInfo = properties.optString("custom_info"), isCustom = properties.optBoolean("is_custom", true),
             osmId = properties.optLong("osm_id").takeIf { properties.has("osm_id") && !properties.isNull("osm_id") },
-            deletedAt = properties.optLong("deleted_at").takeIf { properties.has("deleted_at") && !properties.isNull("deleted_at") }
+            deletedAt = properties.optLong("deleted_at").takeIf { properties.has("deleted_at") && !properties.isNull("deleted_at") },
+            mapScope = properties.optInt("map_scope", MAP_SCOPE_LOCAL),
+            syncId = properties.optString("sync_id").ifBlank { UUID.randomUUID().toString() }
         )
     }
 

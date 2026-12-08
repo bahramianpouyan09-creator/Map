@@ -39,15 +39,17 @@ class TowerDatabaseMigrationTest {
 
         val migrated = helper.runMigrationsAndValidate(
             TEST_DATABASE,
-            6,
+            8,
             true,
             TowerDatabase.MIGRATION_1_2,
             TowerDatabase.MIGRATION_2_3,
             TowerDatabase.MIGRATION_3_4,
             TowerDatabase.MIGRATION_4_5,
-            TowerDatabase.MIGRATION_5_6
+            TowerDatabase.MIGRATION_5_6,
+            TowerDatabase.MIGRATION_6_7,
+            TowerDatabase.MIGRATION_7_8
         )
-        migrated.query("SELECT id, name, objectType, markerEmoji, heightMeters, latitude, longitude, favorite, visited, category, notes, customInfo FROM towers").use { cursor: Cursor ->
+        migrated.query("SELECT id, name, objectType, markerEmoji, heightMeters, latitude, longitude, favorite, visited, category, notes, customInfo, mapScope, syncId FROM towers").use { cursor: Cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals(7L, cursor.getLong(0))
             assertEquals("Mein Aussichtspunkt", cursor.getString(1))
@@ -61,6 +63,8 @@ class TowerDatabaseMigrationTest {
             assertEquals("Natur", cursor.getString(9))
             assertEquals("Gespeicherte Notiz", cursor.getString(10))
             assertEquals("", cursor.getString(11))
+            assertEquals(0, cursor.getInt(12))
+            assertEquals("legacy:7", cursor.getString(13))
             assertTrue(!cursor.moveToNext())
         }
         migrated.query("SELECT COUNT(*) FROM tower_changes WHERE towerId = 7").use { cursor ->

@@ -4,8 +4,12 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.ColumnInfo
+import java.util.UUID
 
 const val PREINSTALLED_MAP_SOURCE = "Vorinstallierte Karte"
+const val MAP_SCOPE_LOCAL = 0
+const val MAP_SCOPE_SHARED = 1
+const val MAP_SCOPE_PERSONAL = 2
 
 val MARKER_EMOJIS = listOf("🗼", "📡", "⛰️", "🌉", "🏛️", "🏭", "🪖", "💧", "📍", "🎡")
 
@@ -40,7 +44,9 @@ data class Tower(
     val notes: String = "",
     @ColumnInfo(defaultValue = "''") val customInfo: String = "",
     val updatedAt: Long = System.currentTimeMillis(),
-    val deletedAt: Long? = null
+    val deletedAt: Long? = null,
+    @ColumnInfo(defaultValue = "0") val mapScope: Int = MAP_SCOPE_LOCAL,
+    @ColumnInfo(defaultValue = "''") val syncId: String = UUID.randomUUID().toString()
 )
 
 fun Tower.isPreinstalled(): Boolean = source == PREINSTALLED_MAP_SOURCE

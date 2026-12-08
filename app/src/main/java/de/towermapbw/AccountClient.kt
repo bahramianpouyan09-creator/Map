@@ -20,7 +20,8 @@ data class AccountSession(
     val serverUrl: String,
     val token: String,
     val username: String,
-    val email: String
+    val email: String,
+    val isAdmin: Boolean = false
 )
 
 object AccountConfig {
@@ -88,6 +89,8 @@ class AccountApi(serverUrl: String) {
 
     suspend fun getAccountBackup(token: String) = get("/api/v1/sync", token)
 
+    suspend fun getSharedMap() = get("/api/v1/map")
+
     suspend fun saveAccountBackup(token: String, expectedRevision: Long, state: String) =
         post(
             "/api/v1/sync",
@@ -95,10 +98,17 @@ class AccountApi(serverUrl: String) {
             token
         )
 
+    suspend fun saveSharedMap(token: String, expectedRevision: Long, state: String) =
+        post(
+            "/api/v1/map",
+            JSONObject().put("expectedRevision", expectedRevision).put("state", state),
+            token
+        )
+
     private suspend fun post(path: String, payload: JSONObject, bearerToken: String? = null): JSONObject =
         request(path, payload, bearerToken)
 
-    private suspend fun get(path: String, bearerToken: String): JSONObject =
+    private suspend fun get(path: String, bearerToken: String? = null): JSONObject =
         request(path, null, bearerToken)
 
     private suspend fun request(path: String, payload: JSONObject?, bearerToken: String?): JSONObject =
@@ -130,7 +140,8 @@ class AccountApi(serverUrl: String) {
         serverUrl = baseUrl,
         token = getString("token"),
         username = getString("username"),
-        email = getString("email")
+        email = getString("email"),
+        isAdmin = optBoolean("isAdmin")
     )
 }
 
@@ -155,7 +166,8 @@ class AccountSessionStore(context: Context) {
             serverUrl = serverUrl,
             token = data.getString("token"),
             username = data.getString("username"),
-            email = data.getString("email")
+            email = data.getString("email"),
+            isAdmin = data.optBoolean("isAdmin")
         )
     }
 
@@ -167,6 +179,7 @@ class AccountSessionStore(context: Context) {
             .put("token", session.token)
             .put("username", session.username)
             .put("email", session.email)
+            .put("isAdmin", session.isAdmin)
             .toString()
             .toByteArray(Charsets.UTF_8)
         val encrypted = cipher.iv + cipher.doFinal(plaintext)

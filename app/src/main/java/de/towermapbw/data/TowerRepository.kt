@@ -13,6 +13,29 @@ class TowerRepository(
     fun observeCount(): Flow<Int> = dao.observeActiveCount()
     fun observeObjectTypes(): Flow<List<ObjectTypeDefinition>> = dao.observeObjectTypes()
     suspend fun getAll(): List<Tower> = dao.getAll()
+    suspend fun getObjectTypes(): List<ObjectTypeDefinition> = dao.getObjectTypes()
+    suspend fun replaceSharedMap(towers: List<Tower>, definitions: List<ObjectTypeDefinition>) {
+        val existing = dao.getAll()
+        towers.forEach { incoming ->
+            if (existing.any { it.mapScope == MAP_SCOPE_PERSONAL && isSameMapObject(it, incoming) }) {
+                return@forEach
+            }
+            val previous = existing.firstOrNull {
+                it.mapScope != MAP_SCOPE_PERSONAL && isSameMapObject(it, incoming)
+            }
+            dao.upsert(incoming.copy(id = previous?.id ?: 0L, mapScope = MAP_SCOPE_SHARED))
+        }
+        existing.filter {
+            it.mapScope != MAP_SCOPE_PERSONAL &&
+                (it.mapScope == MAP_SCOPE_SHARED || it.source == PREINSTALLED_MAP_SOURCE) &&
+                towers.none { incoming -> isSameMapObject(it, incoming) }
+        }.forEach { tower ->
+            dao.deleteChangesFor(tower.id)
+            dao.permanentlyDelete(tower.id)
+        }
+        definitions.forEach { dao.upsertObjectType(it) }
+    }
+
     suspend fun updateSource(towerId: Long, source: String) {
         dao.updateSource(towerId, source, System.currentTimeMillis())
     }
@@ -96,6 +119,7 @@ class TowerRepository(
             dao.upsert(
                 if (existing == null) fresh else fresh.copy(
                     id = existing.id,
+                    syncId = existing.syncId,
                     favorite = existing.favorite,
                     visited = existing.visited,
                     interesting = existing.interesting,
@@ -114,5 +138,14 @@ class TowerRepository(
         dao.getObjectType(name)
             ?.takeIf { it.isDeleted }
             ?.let { dao.upsertObjectType(it.copy(isDeleted = false)) }
+    }
+
+    private fun isSameMapObject(first: Tower, second: Tower): Boolean {
+        if (first.syncId == second.syncId) return true
+        if (first.osmId != null || second.osmId != null) {
+            return first.osmId != null && first.osmId == second.osmId
+        }
+        return (first.syncId.startsWith("legacy:") || second.syncId.startsWith("legacy:")) &&
+            first.latitude == second.latitude && first.longitude == second.longitude
     }
 }
