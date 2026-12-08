@@ -152,6 +152,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.room.Room
 import coil.compose.AsyncImage
@@ -253,7 +256,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Page { MAP, LIST, FAVORITES, STATS, TRASH, OBJECT_TYPES, SETTINGS, ACCOUNT, PROFILE }
+private enum class Page { MAP, LIST, FAVORITES, STATS, TRASH, OBJECT_TYPES, ADMIN, SETTINGS, ACCOUNT, PROFILE }
 private data class CustomFieldDraft(val originalName: String?, val name: String)
 private data class SharedMapConflict(val revision: Long, val state: String)
 
@@ -359,6 +362,21 @@ private fun TowerMapApp(
 ) {
     val context = LocalContext.current
     val networkAvailable = rememberNetworkAvailability(context)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var appInForeground by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> appInForeground = true
+                Lifecycle.Event.ON_STOP -> appInForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val towers by repository.observeTowers().collectAsState(initial = emptyList())
@@ -405,6 +423,7 @@ private fun TowerMapApp(
     var addingObjectType by remember { mutableStateOf(false) }
     var pendingObjectTypeTower by remember { mutableStateOf<Tower?>(null) }
     val snackbar = remember { SnackbarHostState() }
+    val appErrorQueue = remember(context) { AppErrorQueue(context) }
     fun canEditAt(latitude: Double, longitude: Double): Boolean =
         session?.isAdmin == true || offlineAreas.any { it.contains(latitude, longitude) }
     fun canEditTower(tower: Tower): Boolean = canEditAt(tower.latitude, tower.longitude)
@@ -551,6 +570,49 @@ private fun TowerMapApp(
             .onSuccess { status = "$it OSM-Objekte synchronisiert" }
             .onFailure { status = "Offline: lokale Einträge verfügbar (${it.message.orEmpty().take(90)})" }
         syncing = false
+    }
+
+    LaunchedEffect(session?.token, networkAvailable, appInForeground) {
+        val activeSession = session ?: return@LaunchedEffect
+        if (!appInForeground) return@LaunchedEffect
+        if (!networkAvailable) {
+            appErrorQueue.add(AppErrorReport("server_connection", "The device has no internet connection."))
+            return@LaunchedEffect
+        }
+        val api = AccountApi(activeSession.serverUrl)
+        val clientVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        while (true) {
+            val heartbeatSent = try {
+                api.sendHeartbeat(activeSession.token)
+                true
+            } catch (_: java.io.IOException) {
+                appErrorQueue.add(AppErrorReport("server_connection", "The app could not reach the account server.", clientVersion))
+                false
+            } catch (failure: AccountApiException) {
+                appErrorQueue.add(
+                    AppErrorReport(
+                        "server_api",
+                        "The account server returned HTTP ${failure.statusCode}.",
+                        clientVersion
+                    )
+                )
+                false
+            }
+            if (heartbeatSent) {
+                while (true) {
+                    val pendingError = appErrorQueue.peek() ?: break
+                    try {
+                        api.reportAppError(activeSession.token, pendingError.copy(clientVersion = clientVersion))
+                        appErrorQueue.removeFirst()
+                    } catch (_: java.io.IOException) {
+                        break
+                    } catch (_: AccountApiException) {
+                        break
+                    }
+                }
+            }
+            delay(60_000)
+        }
     }
 
     LaunchedEffect(session?.token, networkAvailable) {
@@ -892,6 +954,10 @@ private fun TowerMapApp(
                     label = { Text("Objektarten verwalten") }, icon = { Icon(Icons.Default.Tune, null) }, selected = page == Page.OBJECT_TYPES,
                     onClick = { page = Page.OBJECT_TYPES; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp)
                 )
+                if (session?.isAdmin == true) NavigationDrawerItem(
+                    label = { Text("ADMIN") }, icon = { Icon(Icons.Default.Warning, null) }, selected = page == Page.ADMIN,
+                    onClick = { page = Page.ADMIN; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp)
+                )
                 NavigationDrawerItem(
                     label = { Text("Papierkorb (${trash.size})") }, icon = { Icon(Icons.Default.Delete, null) }, selected = page == Page.TRASH,
                     onClick = { page = Page.TRASH; scope.launch { drawerState.close() } }, modifier = Modifier.padding(horizontal = 12.dp)
@@ -946,7 +1012,7 @@ private fun TowerMapApp(
                         ) {
                             androidx.compose.foundation.Image(painterResource(R.drawable.ic_towermap_logo), "Menü öffnen", Modifier.padding(4.dp))
                         }
-                        if (page !in setOf(Page.STATS, Page.TRASH, Page.OBJECT_TYPES, Page.SETTINGS, Page.ACCOUNT, Page.PROFILE)) {
+                        if (page !in setOf(Page.STATS, Page.TRASH, Page.OBJECT_TYPES, Page.ADMIN, Page.SETTINGS, Page.ACCOUNT, Page.PROFILE)) {
                             OutlinedTextField(
                                 value = search,
                                 onValueChange = { search = it },
@@ -967,6 +1033,7 @@ private fun TowerMapApp(
                             Text(
                                 when (page) {
                                     Page.OBJECT_TYPES -> "Objektarten"
+                                    Page.ADMIN -> "ADMIN"
                                     Page.SETTINGS -> "Einstellungen"
                                     Page.ACCOUNT -> "Konto"
                                     Page.PROFILE -> "Profil"
@@ -984,7 +1051,7 @@ private fun TowerMapApp(
                     }
                 },
                 actions = {
-                    if (page !in setOf(Page.STATS, Page.TRASH, Page.OBJECT_TYPES, Page.SETTINGS, Page.ACCOUNT, Page.PROFILE)) {
+                    if (page !in setOf(Page.STATS, Page.TRASH, Page.OBJECT_TYPES, Page.ADMIN, Page.SETTINGS, Page.ACCOUNT, Page.PROFILE)) {
                         IconButton(onClick = {
                             filterOpen = true
                         }) { Icon(Icons.Default.FilterAlt, "Filter") }
@@ -1163,6 +1230,7 @@ private fun TowerMapApp(
                     items(visibleTowers, key = { it.id }) { tower -> TowerRow(tower, onClick = { selectedTower = tower }) }
                 }
                 Page.STATS -> StatisticsPage(activeTowers, activeTowers.size)
+                Page.ADMIN -> session?.takeIf { it.isAdmin }?.let { AdminDashboardScreen(it) }
                 Page.OBJECT_TYPES -> ObjectTypeManagementPage(
                     types = allObjectTypes,
                     definitions = objectTypeDefinitions,

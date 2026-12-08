@@ -8,6 +8,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.security.KeyStore
@@ -22,6 +23,28 @@ data class AccountSession(
     val username: String,
     val email: String,
     val isAdmin: Boolean = false
+)
+
+data class AppErrorReport(
+    val category: String,
+    val message: String,
+    val clientVersion: String? = null
+)
+
+data class AdminAppError(
+    val id: Long,
+    val username: String?,
+    val category: String,
+    val message: String,
+    val clientVersion: String?,
+    val createdAt: Long
+)
+
+data class AdminDashboard(
+    val checkedAt: Long,
+    val totalAccounts: Long,
+    val onlineUsers: Long,
+    val recentErrors: List<AdminAppError>
 )
 
 object AccountConfig {
@@ -53,15 +76,6 @@ class AccountApi(serverUrl: String) {
             .put("password", password))
         return reply.toSession()
     }
-
-    suspend fun requestPasswordReset(email: String) =
-        post("/api/v1/auth/password-reset", JSONObject().put("email", email))
-
-    suspend fun completePasswordReset(email: String, code: String, password: String) =
-        post("/api/v1/auth/password-reset/complete", JSONObject()
-            .put("email", email)
-            .put("code", code)
-            .put("newPassword", password))
 
     suspend fun updateUsername(token: String, username: String) =
         post("/api/v1/account/username", JSONObject().put("username", username), token)
@@ -97,6 +111,23 @@ class AccountApi(serverUrl: String) {
             token
         )
 
+    suspend fun sendHeartbeat(token: String) {
+        post("/api/v1/telemetry/heartbeat", JSONObject(), token)
+    }
+
+    suspend fun reportAppError(token: String, error: AppErrorReport) =
+        post(
+            "/api/v1/telemetry/errors",
+            JSONObject()
+                .put("category", error.category)
+                .put("message", error.message)
+                .put("clientVersion", error.clientVersion),
+            token
+        )
+
+    suspend fun getAdminDashboard(token: String): AdminDashboard =
+        parseAdminDashboard(get("/api/v1/admin/dashboard", token))
+
     private suspend fun post(path: String, payload: JSONObject, bearerToken: String? = null): JSONObject =
         request(path, payload, bearerToken)
 
@@ -120,7 +151,8 @@ class AccountApi(serverUrl: String) {
                     JSONObject()
                 }
                 if (!response.isSuccessful) {
-                    throw IllegalStateException(
+                    throw AccountApiException(
+                        response.code,
                         result.optString("error").ifBlank { "Serverfehler (${response.code})." }
                     )
                 }
@@ -135,7 +167,84 @@ class AccountApi(serverUrl: String) {
         email = getString("email"),
         isAdmin = optBoolean("isAdmin")
     )
+
 }
+
+internal fun parseAdminDashboard(json: JSONObject): AdminDashboard {
+    val errors = json.optJSONArray("recentErrors") ?: JSONArray()
+    val recentErrors = buildList {
+        for (index in 0 until errors.length()) {
+            val error = errors.optJSONObject(index) ?: continue
+            val username = error.optString("username").takeUnless { it.isBlank() || it == "null" }
+            val clientVersion = error.optString("clientVersion").takeUnless { it.isBlank() || it == "null" }
+            add(
+                AdminAppError(
+                    id = error.getLong("id"),
+                    username = username,
+                    category = error.getString("category"),
+                    message = error.getString("message"),
+                    clientVersion = clientVersion,
+                    createdAt = error.getLong("createdAt")
+                )
+            )
+        }
+    }
+    return AdminDashboard(
+        checkedAt = json.getLong("checkedAt"),
+        totalAccounts = json.getLong("totalAccounts"),
+        onlineUsers = json.getLong("onlineUsers"),
+        recentErrors = recentErrors
+    )
+}
+
+class AppErrorQueue(context: Context) {
+    private val preferences = context.applicationContext.getSharedPreferences("app_diagnostics", Context.MODE_PRIVATE)
+    private val lock = Any()
+
+    fun add(error: AppErrorReport) = synchronized(lock) {
+        val stored = readQueue()
+        val updated = JSONArray()
+        val firstIndex = (stored.length() - 24).coerceAtLeast(0)
+        for (index in firstIndex until stored.length()) {
+            updated.put(stored.getJSONObject(index))
+        }
+        updated.put(
+            JSONObject()
+                .put("category", error.category)
+                .put("message", error.message.take(500))
+                .put("clientVersion", error.clientVersion)
+        )
+        preferences.edit().putString("pending_errors", updated.toString()).apply()
+    }
+
+    fun peek(): AppErrorReport? = synchronized(lock) {
+        val first = readQueue().optJSONObject(0) ?: return@synchronized null
+        AppErrorReport(
+            category = first.optString("category"),
+            message = first.optString("message"),
+            clientVersion = first.optString("clientVersion").takeUnless { it.isBlank() || it == "null" }
+        )
+    }
+
+    fun removeFirst() = synchronized(lock) {
+        val stored = readQueue()
+        val updated = JSONArray()
+        for (index in 1 until stored.length()) {
+            updated.put(stored.getJSONObject(index))
+        }
+        preferences.edit().putString("pending_errors", updated.toString()).apply()
+    }
+
+    private fun readQueue(): JSONArray =
+        try {
+            JSONArray(preferences.getString("pending_errors", "[]"))
+        } catch (error: JSONException) {
+            android.util.Log.e("AppErrorQueue", "Stored app diagnostics are invalid.", error)
+            throw IllegalStateException("Gespeicherte Fehlerberichte konnten nicht gelesen werden.", error)
+        }
+}
+
+class AccountApiException(val statusCode: Int, message: String) : IllegalStateException(message)
 
 class AccountSessionStore(context: Context) {
     private val preferences = context.getSharedPreferences("account_session", Context.MODE_PRIVATE)

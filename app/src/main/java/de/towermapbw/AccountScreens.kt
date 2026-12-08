@@ -74,7 +74,7 @@ import java.security.MessageDigest
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private enum class AccountMode { LOGIN, REGISTER, RESET, RESET_COMPLETE }
+private enum class AccountMode { LOGIN, REGISTER }
 
 @Composable
 fun AccountScreen(
@@ -87,7 +87,6 @@ fun AccountScreen(
     var username by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
@@ -101,8 +100,6 @@ fun AccountScreen(
             when (mode) {
                 AccountMode.LOGIN -> "Anmelden"
                 AccountMode.REGISTER -> "Konto erstellen"
-                AccountMode.RESET -> "Passwort zurücksetzen"
-                AccountMode.RESET_COMPLETE -> "Neues Passwort"
             },
             style = MaterialTheme.typography.headlineSmall
         )
@@ -112,9 +109,7 @@ fun AccountScreen(
                 FilterChip(mode == AccountMode.REGISTER, { mode = AccountMode.REGISTER; error = ""; message = "" }, label = { Text("Registrieren") })
             }
         }
-        if (mode == AccountMode.LOGIN || mode == AccountMode.REGISTER) {
-            Text("Gehosteter Account-Server", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        }
+        Text("Gehosteter Account-Server", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         when (mode) {
             AccountMode.LOGIN -> {
                 OutlinedTextField(identifier, { identifier = it }, Modifier.fillMaxWidth(), label = { Text("Benutzername oder E-Mail") }, singleLine = true)
@@ -130,14 +125,6 @@ fun AccountScreen(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            AccountMode.RESET -> {
-                OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("E-Mail") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-            }
-            AccountMode.RESET_COMPLETE -> {
-                OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("E-Mail") }, singleLine = true)
-                OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Reset-Code") }, singleLine = true)
-                OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Neues Passwort (mindestens 12 Zeichen)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-            }
         }
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary)
@@ -150,19 +137,7 @@ fun AccountScreen(
                 try {
                     when (mode) {
                         AccountMode.LOGIN -> onAuthenticated(client.login(identifier, password))
-                        AccountMode.REGISTER -> {
-                            onAuthenticated(client.register(username, email, password))
-                        }
-                        AccountMode.RESET -> {
-                            val result = client.requestPasswordReset(email)
-                            message = result.optString("message")
-                            mode = AccountMode.RESET_COMPLETE
-                        }
-                        AccountMode.RESET_COMPLETE -> {
-                            val result = client.completePasswordReset(email, code, password)
-                            message = result.optString("message")
-                            mode = AccountMode.LOGIN
-                        }
+                        AccountMode.REGISTER -> onAuthenticated(client.register(username, email, password))
                     }
                 } catch (failure: IOException) {
                     error = failure.message ?: "Keine Verbindung zum Server."
@@ -184,12 +159,9 @@ fun AccountScreen(
                 when (mode) {
                     AccountMode.LOGIN -> "Anmelden"
                     AccountMode.REGISTER -> "Registrieren"
-                    AccountMode.RESET -> "Reset-Code senden"
-                    AccountMode.RESET_COMPLETE -> "Passwort ändern"
                 }
             )
         }
-        if (mode == AccountMode.LOGIN) TextButton(onClick = { mode = AccountMode.RESET; error = ""; message = "" }) { Text("Passwort vergessen?") }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Zurück") }
     }
