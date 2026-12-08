@@ -581,6 +581,22 @@ private fun TowerMapApp(
         }
         val api = AccountApi(activeSession.serverUrl)
         val clientVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        try {
+            val isAdmin = api.hasAdminAccess(activeSession.token)
+            if (isAdmin != activeSession.isAdmin) {
+                onSessionChange(activeSession.copy(isAdmin = isAdmin))
+            }
+        } catch (_: java.io.IOException) {
+            appErrorQueue.add(AppErrorReport("server_connection", "The app could not refresh account permissions.", clientVersion))
+        } catch (failure: AccountApiException) {
+            appErrorQueue.add(
+                AppErrorReport(
+                    "server_api",
+                    "The account server returned HTTP ${failure.statusCode} while refreshing account permissions.",
+                    clientVersion
+                )
+            )
+        }
         while (true) {
             val heartbeatSent = try {
                 api.sendHeartbeat(activeSession.token)

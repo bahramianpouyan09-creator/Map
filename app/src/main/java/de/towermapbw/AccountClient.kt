@@ -128,6 +128,14 @@ class AccountApi(serverUrl: String) {
     suspend fun getAdminDashboard(token: String): AdminDashboard =
         parseAdminDashboard(get("/api/v1/admin/dashboard", token))
 
+    suspend fun hasAdminAccess(token: String): Boolean =
+        try {
+            get("/api/v1/admin/dashboard", token)
+            true
+        } catch (failure: AccountApiException) {
+            if (failure.statusCode == 403) false else throw failure
+        }
+
     private suspend fun post(path: String, payload: JSONObject, bearerToken: String? = null): JSONObject =
         request(path, payload, bearerToken)
 
