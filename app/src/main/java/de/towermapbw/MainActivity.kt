@@ -450,6 +450,17 @@ private fun TowerMapApp(
                 val imported = withContext(Dispatchers.IO) {
                     TowerFileTransfer.parseWithMedia(context, name, input)
                 }
+                val importedProfileImage = if (input.trimStart().startsWith("{")) {
+                    withContext(Dispatchers.IO) {
+                        TowerFileTransfer.restoreProfileImage(context, input)
+                    }
+                } else {
+                    null
+                }
+                if (importedProfileImage != null) {
+                    avatarUri = importedProfileImage
+                    profilePreferences.edit().putString(avatarKey, importedProfileImage).apply()
+                }
                 val permittedImports = imported
                     .filter(::canEditTower)
                     .map { if (session?.isAdmin == true) it else it.copy(mapScope = MAP_SCOPE_PERSONAL) }
@@ -481,15 +492,35 @@ private fun TowerMapApp(
             runCatching {
                 val data = if (pendingExport == ExportFormat.BACKUP) repository.getAll() else towers
                 val backupMedia = if (pendingExport == ExportFormat.BACKUP) {
-                    withContext(Dispatchers.IO) { TowerFileTransfer.toTowerMedia(context, data) }
+                    withContext(Dispatchers.IO) { TowerFileTransfer.toTowerMedia(context, data, avatarUri) }
                 } else {
                     JSONArray()
+                }
+                val backupSettings = if (pendingExport == ExportFormat.BACKUP) {
+                    TowerFileTransfer.mapSettingsJson(
+                        darkMode,
+                        mapStyle,
+                        search,
+                        onlyVisited,
+                        onlyNotVisited,
+                        onlyInteresting,
+                        structureFilter,
+                        materialFilter,
+                        objectTypeFilter,
+                        minHeight,
+                        heightLimit
+                    )
+                        .put("username", session?.username ?: "")
+                        .put("email", session?.email ?: "")
+                        .put("profile_image_uri", avatarUri ?: JSONObject.NULL)
+                } else {
+                    JSONObject()
                 }
                 val text = when (pendingExport) {
                     ExportFormat.CSV -> TowerFileTransfer.toCsv(data)
                     ExportFormat.GEOJSON -> TowerFileTransfer.toGeoJson(data)
                     ExportFormat.KML -> TowerFileTransfer.toKml(data)
-                    ExportFormat.BACKUP -> TowerFileTransfer.toBackup(data, objectTypeDefinitions, media = backupMedia)
+                    ExportFormat.BACKUP -> TowerFileTransfer.toBackup(data, objectTypeDefinitions, backupSettings, backupMedia)
                         .also {
                             if (it.length > MAX_ACCOUNT_BACKUP_LENGTH) {
                                 throw IllegalArgumentException("Das Backup ist zu groß für den Dateiexport.")
@@ -2631,8 +2662,8 @@ private object TowerFileTransfer {
     fun toMedia(context: Context, snapshot: AccountBackupSnapshot): JSONArray =
         toMedia(context, snapshot.avatarUri, snapshot.towers + snapshot.trash)
 
-    fun toTowerMedia(context: Context, towers: List<Tower>): JSONArray =
-        toMedia(context, null, towers)
+    fun toTowerMedia(context: Context, towers: List<Tower>, avatarUri: String? = null): JSONArray =
+        toMedia(context, avatarUri, towers)
 
     private fun toMedia(context: Context, avatarUri: String?, towers: List<Tower>): JSONArray {
         val media = JSONArray()
