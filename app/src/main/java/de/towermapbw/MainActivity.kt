@@ -740,7 +740,7 @@ private fun TowerMapApp(
                 snackbar.showSnackbar("Gemeinsame Karte konnte nicht gelesen werden: ${failure.message}")
             } catch (failure: SecurityException) {
                 status = "Gemeinsame Karte enthält nicht zugängliche Fotos."
-                snackbar.showSnackbar("Gemeinsame Karte konnte nicht angewendet werden: Fotozugriff fehlt.")
+                snackbar.showSnackbar("Gemeinsame Karte konnte nicht angewendet werden: ${failure.message ?: "Fotozugriff fehlt."}")
             }
             delay(30_000)
         }
@@ -771,7 +771,7 @@ private fun TowerMapApp(
             snackbar.showSnackbar("Serverkarte konnte nicht veröffentlicht werden: ${failure.message}")
         } catch (failure: SecurityException) {
             status = "Serverkarte enthält nicht zugängliche Fotos."
-            snackbar.showSnackbar("Serverkarte konnte nicht veröffentlicht werden: Fotozugriff fehlt.")
+            snackbar.showSnackbar("Serverkarte konnte nicht veröffentlicht werden: ${failure.message ?: "Fotozugriff fehlt."}")
         } catch (failure: org.json.JSONException) {
             status = "Serverkarte enthält ungültige Daten."
             snackbar.showSnackbar("Serverkarte konnte nicht veröffentlicht werden: ${failure.message}")
@@ -868,7 +868,10 @@ private fun TowerMapApp(
                     return@collectLatest
                 } catch (failure: SecurityException) {
                     status = "Automatische Sicherung fehlgeschlagen"
-                    snackbar.showSnackbar("Ein gespeichertes Bild ist nicht mehr zugänglich. Entferne betroffene Fotos im Objekt-Editor und wähle sie erneut aus.")
+                    snackbar.showSnackbar(
+                        failure.message
+                            ?: "Ein gespeichertes Bild ist nicht mehr zugänglich. Entferne betroffene Fotos im Objekt-Editor und wähle sie erneut aus."
+                    )
                     return@collectLatest
                 } catch (failure: org.json.JSONException) {
                     status = "Automatische Sicherung fehlgeschlagen"
@@ -1469,7 +1472,9 @@ private fun TowerMapApp(
                                         } catch (failure: org.json.JSONException) {
                                             snackbar.showSnackbar("Serverstand ist ungültig: ${failure.message}")
                                         } catch (failure: SecurityException) {
-                                            snackbar.showSnackbar("Serverstand enthält nicht zugängliche Fotos.")
+                                            snackbar.showSnackbar(
+                                                "Serverstand enthält nicht zugängliche Fotos: ${failure.message ?: "Fotozugriff fehlt."}"
+                                            )
                                         }
                                     }
                                 },
@@ -1520,7 +1525,9 @@ private fun TowerMapApp(
                                         } catch (failure: org.json.JSONException) {
                                             snackbar.showSnackbar("Änderungen konnten nicht serialisiert werden: ${failure.message}")
                                         } catch (failure: SecurityException) {
-                                            snackbar.showSnackbar("Änderungen enthalten nicht zugängliche Fotos.")
+                                            snackbar.showSnackbar(
+                                                "Änderungen enthalten nicht zugängliche Fotos: ${failure.message ?: "Fotozugriff fehlt."}"
+                                            )
                                         }
                                     }
                                 },
@@ -2737,7 +2744,12 @@ private object TowerFileTransfer {
         avatarUri
             ?.takeIf(::isLocalImageUri)
             ?.let { uri ->
-                addImage("profile_image", uri, emptyList(), encodeLocalImage(context, uri, 512))
+                val bytes = try {
+                    encodeLocalImage(context, uri, 512)
+                } catch (failure: SecurityException) {
+                    throw SecurityException("Das Profilbild ist nicht mehr zugänglich. Bitte erneut auswählen.", failure)
+                }
+                addImage("profile_image", uri, emptyList(), bytes)
             }
 
         val photoOwners = linkedMapOf<String, MutableSet<Long>>()
@@ -2748,7 +2760,17 @@ private object TowerFileTransfer {
                 .forEach { uri -> photoOwners.getOrPut(uri) { linkedSetOf() }.add(tower.id) }
         }
         photoOwners.forEach { (uri, towerIds) ->
-            addImage("tower_photo", uri, towerIds, encodeLocalImage(context, uri, 1280))
+            val bytes = try {
+                encodeLocalImage(context, uri, 1280)
+            } catch (failure: SecurityException) {
+                val owners = towers.filter { it.id in towerIds }.map { it.name }.distinct().take(3).joinToString()
+                    .ifBlank { "eines Objekts" }
+                throw SecurityException(
+                    "Das gespeicherte Foto für $owners ist nicht mehr zugänglich. Bitte im Objekt-Editor erneut auswählen.",
+                    failure
+                )
+            }
+            addImage("tower_photo", uri, towerIds, bytes)
         }
         return media
     }
