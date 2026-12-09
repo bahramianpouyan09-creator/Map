@@ -404,6 +404,7 @@ private fun TowerMapApp(
     var syncing by remember { mutableStateOf(false) }
     var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var sharedMapRevision by remember(session?.token) { mutableLongStateOf(-1L) }
+    var restoredAccountRevision by remember(session?.token) { mutableLongStateOf(-1L) }
     var lastPublishedSharedMap by remember(session?.token) { mutableStateOf<String?>(null) }
     var sharedMapConflict by remember(session?.token) { mutableStateOf<SharedMapConflict?>(null) }
     var offlineAreas by remember { mutableStateOf(OfflineMapAreaStore.load(context)) }
@@ -826,9 +827,81 @@ private fun TowerMapApp(
                     try {
                         val api = AccountApi(activeSession.serverUrl)
                         val current = api.getAccountBackup(activeSession.token)
+                        val remoteState = current.optString("state")
+                        val remoteRevision = current.optLong("revision", 0L)
+                        if (!current.isNull("state") && remoteState.isNotBlank() &&
+                            remoteRevision != restoredAccountRevision
+                        ) {
+                            val restoredTowers = withContext(Dispatchers.IO) {
+                                TowerFileTransfer.parseWithMedia(context, "account-backup.json", remoteState)
+                            }
+                            var restored = repository.mergeAccountBackup(
+                                restoredTowers,
+                                TowerFileTransfer.parseObjectTypes(remoteState)
+                            )
+                            val settings = TowerFileTransfer.parseMapSettings(remoteState)
+                            settings?.let { imported ->
+                                imported.darkMode?.let {
+                                    if (darkMode != it) restored = true
+                                    onDarkModeChange(it)
+                                }
+                                imported.mapStyle?.let {
+                                    if (mapStyle != it) restored = true
+                                    mapStyle = it
+                                }
+                                imported.search?.let {
+                                    if (search != it) restored = true
+                                    search = it
+                                }
+                                imported.onlyVisited?.let {
+                                    if (onlyVisited != it) restored = true
+                                    onlyVisited = it
+                                }
+                                imported.onlyNotVisited?.let {
+                                    if (onlyNotVisited != it) restored = true
+                                    onlyNotVisited = it
+                                }
+                                imported.onlyInteresting?.let {
+                                    if (onlyInteresting != it) restored = true
+                                    onlyInteresting = it
+                                }
+                                imported.structureFilter?.let {
+                                    if (structureFilter != it) restored = true
+                                    structureFilter = it
+                                }
+                                imported.materialFilter?.let {
+                                    if (materialFilter != it) restored = true
+                                    materialFilter = it
+                                }
+                                imported.objectTypeFilter?.let {
+                                    if (objectTypeFilter != it) restored = true
+                                    objectTypeFilter = it
+                                }
+                                imported.minHeight?.let {
+                                    if (minHeight != it) restored = true
+                                    minHeight = it
+                                }
+                                imported.heightLimit?.let {
+                                    if (heightLimit != it) restored = true
+                                    heightLimit = it
+                                }
+                            }
+                            if (avatarUri == null) {
+                                val profileImage = withContext(Dispatchers.IO) {
+                                    TowerFileTransfer.restoreProfileImage(context, remoteState)
+                                }
+                                if (profileImage != null) {
+                                    avatarUri = profileImage
+                                    profilePreferences.edit().putString(avatarKey, profileImage).apply()
+                                    restored = true
+                                }
+                            }
+                            restoredAccountRevision = remoteRevision
+                            if (restored) return@collectLatest
+                        }
                         val saved = api.saveAccountBackup(
                             activeSession.token,
-                            current.optLong("revision", 0L),
+                            remoteRevision,
                             backup
                         )
                         lastSavedBackup = backup
@@ -2533,6 +2606,7 @@ private object TowerFileTransfer {
     private const val MAX_ACCOUNT_BACKUP_MEDIA_BYTES = 20 * 1024 * 1024
     private const val MAX_ACCOUNT_BACKUP_IMAGE_BYTES = 2 * 1024 * 1024
     private const val EMBEDDED_MAP_IMAGE_PREFIX = "embedded-map-image:"
+    private val SUPPORTED_IMAGE_MIME_TYPES = setOf("image/webp", "image/png", "image/jpeg", "image/gif")
 
     fun parse(fileName: String, input: String): List<Tower> {
         val ext = fileName.substringAfterLast('.', "").lowercase()
@@ -2562,9 +2636,19 @@ private object TowerFileTransfer {
 
     private fun toMedia(context: Context, avatarUri: String?, towers: List<Tower>): JSONArray {
         val media = JSONArray()
+        val imagesByUri = linkedMapOf<String, JSONObject>()
         var totalBytes = 0
 
         fun addImage(kind: String, uri: String, towerIds: Collection<Long>, bytes: ByteArray) {
+            val existing = imagesByUri[uri]
+            if (existing != null) {
+                if (kind == "tower_photo") existing.put("kind", kind)
+                val owners = existing.getJSONArray("tower_ids")
+                towerIds.filterNot { id ->
+                    (0 until owners.length()).any { owners.optLong(it) == id }
+                }.forEach { owners.put(it) }
+                return
+            }
             if (bytes.size > MAX_ACCOUNT_BACKUP_IMAGE_BYTES) {
                 throw IllegalArgumentException("Ein gespeichertes Bild ist zu groß für die Sicherung oder Kartenfreigabe.")
             }
@@ -2572,14 +2656,14 @@ private object TowerFileTransfer {
             if (totalBytes > MAX_ACCOUNT_BACKUP_MEDIA_BYTES) {
                 throw IllegalArgumentException("Die Bilddaten überschreiten die zulässige Größe der Sicherung oder Kartenfreigabe.")
             }
-            media.put(
-                JSONObject()
-                    .put("kind", kind)
-                    .put("uri", uri)
-                    .put("tower_ids", JSONArray(towerIds))
-                    .put("mime_type", "image/webp")
-                    .put("data_base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
-            )
+            val image = JSONObject()
+                .put("kind", kind)
+                .put("uri", uri)
+                .put("tower_ids", JSONArray(towerIds))
+                .put("mime_type", "image/webp")
+                .put("data_base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            imagesByUri[uri] = image
+            media.put(image)
         }
 
         avatarUri
@@ -2713,7 +2797,8 @@ private object TowerFileTransfer {
             if (image.optString("kind") != "tower_photo") continue
             val reference = image.optString("uri")
             if (reference !in referencedUris) continue
-            if (image.optString("mime_type") != "image/webp") {
+            val mimeType = image.optString("mime_type")
+            if (mimeType !in SUPPORTED_IMAGE_MIME_TYPES) {
                 throw IllegalArgumentException("Ein eingebettetes Objektfoto hat ein nicht unterstütztes Bildformat.")
             }
             val encoded = image.optString("data_base64")
@@ -2739,7 +2824,14 @@ private object TowerFileTransfer {
             throw IllegalArgumentException("Mindestens ein eingebettetes Objektfoto fehlt in der Kartenfreigabe.")
         }
 
-        val restoredUris = embeddedPhotos.mapValues { (_, bytes) -> saveEmbeddedPhoto(context, bytes) }
+        val restoredUris = embeddedPhotos.mapValues { (reference, bytes) ->
+            val mimeType = (0 until media.length())
+                .asSequence()
+                .mapNotNull(media::optJSONObject)
+                .first { it.optString("uri") == reference }
+                .optString("mime_type")
+            saveEmbeddedPhoto(context, bytes, mimeType)
+        }
         return towers.map { tower ->
             val restoredPhotos = tower.photoUris.lineSequence()
                 .map(String::trim)
@@ -2751,12 +2843,50 @@ private object TowerFileTransfer {
         }
     }
 
-    private fun saveEmbeddedPhoto(context: Context, bytes: ByteArray): String {
+    fun restoreProfileImage(context: Context, input: String): String? {
+        val root = JSONObject(input)
+        val settings = root.optJSONObject("settings") ?: return null
+        val imageUri = settings.optString("profile_image_uri").takeIf(String::isNotBlank) ?: return null
+        val media = root.optJSONArray("media") ?: return imageUri.takeIf {
+            it.startsWith("https://") || it.startsWith("http://")
+        }
+        val image = (0 until media.length())
+            .asSequence()
+            .mapNotNull(media::optJSONObject)
+            .firstOrNull { it.optString("uri") == imageUri }
+        if (image == null && !imageUri.startsWith("data:image/")) {
+            return imageUri.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        }
+        val mimeType = image?.optString("mime_type")
+            ?: imageUri.substringAfter("data:", "").substringBefore(";base64,")
+        if (mimeType !in SUPPORTED_IMAGE_MIME_TYPES) {
+            throw IllegalArgumentException("Das Profilbild hat ein nicht unterstütztes Bildformat.")
+        }
+        val encoded = image?.optString("data_base64")
+            ?: imageUri.substringAfter(";base64,", "")
+        val bytes = try {
+            Base64.decode(encoded, Base64.DEFAULT)
+        } catch (failure: IllegalArgumentException) {
+            throw IllegalArgumentException("Das Profilbild im Server-Backup ist beschädigt.", failure)
+        }
+        if (bytes.isEmpty() || bytes.size > MAX_ACCOUNT_BACKUP_IMAGE_BYTES) {
+            throw IllegalArgumentException("Das Profilbild im Server-Backup ist leer oder zu groß.")
+        }
+        return saveEmbeddedPhoto(context, bytes, mimeType)
+    }
+
+    private fun saveEmbeddedPhoto(context: Context, bytes: ByteArray, mimeType: String): String {
         val directory = File(context.filesDir, "map-photos")
         if (!directory.exists() && !directory.mkdirs()) {
             throw IOException("Ordner für importierte Kartenfotos konnte nicht erstellt werden.")
         }
-        val name = "${UUID.randomUUID()}.webp"
+        val extension = when (mimeType) {
+            "image/png" -> "png"
+            "image/jpeg" -> "jpg"
+            "image/gif" -> "gif"
+            else -> "webp"
+        }
+        val name = "${UUID.randomUUID()}.$extension"
         val temporary = File(directory, "$name.tmp")
         val target = File(directory, name)
         try {
@@ -2764,6 +2894,7 @@ private object TowerFileTransfer {
             if (!temporary.renameTo(target)) {
                 throw IOException("Ein importiertes Kartenfoto konnte nicht gespeichert werden.")
             }
+
             return try {
                 FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target).toString()
             } catch (failure: IllegalArgumentException) {

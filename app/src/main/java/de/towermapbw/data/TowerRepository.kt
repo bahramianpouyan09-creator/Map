@@ -14,6 +14,35 @@ class TowerRepository(
     fun observeObjectTypes(): Flow<List<ObjectTypeDefinition>> = dao.observeObjectTypes()
     suspend fun getAll(): List<Tower> = dao.getAll()
     suspend fun getObjectTypes(): List<ObjectTypeDefinition> = dao.getObjectTypes()
+    suspend fun mergeAccountBackup(
+        towers: List<Tower>,
+        definitions: List<ObjectTypeDefinition>
+    ): Boolean {
+        val existingTowers = dao.getAll()
+        var changed = false
+        towers.forEach { incoming ->
+            val existing = existingTowers.firstOrNull { isSameMapObject(it, incoming) }
+            val restored = when {
+                existing == null -> incoming.copy(id = 0L)
+                incoming.updatedAt >= existing.updatedAt -> incoming.copy(id = existing.id)
+                existing.photoUris.isBlank() && incoming.photoUris.isNotBlank() ->
+                    existing.copy(photoUris = incoming.photoUris)
+                else -> existing
+            }
+            if (existing != restored) {
+                dao.upsert(restored)
+                changed = true
+            }
+        }
+        definitions.forEach { incoming ->
+            if (dao.getObjectType(incoming.name) != incoming) {
+                dao.upsertObjectType(incoming)
+                changed = true
+            }
+        }
+        return changed
+    }
+
     suspend fun replaceSharedMap(towers: List<Tower>, definitions: List<ObjectTypeDefinition>) {
         val existing = dao.getAll()
         towers.forEach { incoming ->
