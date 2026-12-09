@@ -432,10 +432,34 @@ private fun TowerMapApp(
         tower.copy(mapScope = if (session?.isAdmin == true) MAP_SCOPE_SHARED else MAP_SCOPE_PERSONAL)
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        uris.forEach { uri ->
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        if (uris.isNotEmpty()) scope.launch {
+            val savedUris = mutableListOf<String>()
+            val failures = mutableListOf<String>()
+            uris.forEach { uri ->
+                try {
+                    savedUris += withContext(Dispatchers.IO) {
+                        TowerFileTransfer.copySelectedPhoto(context, uri.toString())
+                    }
+                } catch (_: SecurityException) {
+                    failures += "Zugriff auf ein ausgewähltes Foto fehlt."
+                } catch (failure: IOException) {
+                    failures += failure.message ?: "Ein ausgewähltes Foto konnte nicht gespeichert werden."
+                } catch (failure: IllegalArgumentException) {
+                    failures += failure.message ?: "Ein ausgewähltes Foto ist ungültig."
+                }
+            }
+            if (savedUris.isNotEmpty()) {
+                editTower = editTower?.copy(
+                    photoUris = (editTower?.photoUris.orEmpty().lines() + savedUris)
+                        .filter(String::isNotBlank)
+                        .distinct()
+                        .joinToString("\n")
+                )
+            }
+            failures.firstOrNull()?.let { message ->
+                snackbar.showSnackbar("Fotoauswahl: $message")
+            }
         }
-        editTower = editTower?.copy(photoUris = (editTower?.photoUris.orEmpty().lines() + uris.map(Uri::toString)).filter(String::isNotBlank).distinct().joinToString("\n"))
     }
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -844,7 +868,7 @@ private fun TowerMapApp(
                     return@collectLatest
                 } catch (failure: SecurityException) {
                     status = "Automatische Sicherung fehlgeschlagen"
-                    snackbar.showSnackbar("Automatische Sicherung fehlgeschlagen: Zugriff auf ein gespeichertes Bild fehlt.")
+                    snackbar.showSnackbar("Ein gespeichertes Bild ist nicht mehr zugänglich. Entferne betroffene Fotos im Objekt-Editor und wähle sie erneut aus.")
                     return@collectLatest
                 } catch (failure: org.json.JSONException) {
                     status = "Automatische Sicherung fehlgeschlagen"
@@ -2394,6 +2418,11 @@ private fun TowerEditorDialog(
                 }
                 EditorField("Notizen", draft.notes, singleLine = false) { draft = draft.copy(notes = it) }
                 OutlinedButton(onClick = { onPickPhotos(draft) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.PhotoLibrary, null); Spacer(Modifier.width(6.dp)); Text("Fotos auswählen (${draft.photoUris.lines().count(String::isNotBlank)})") }
+                if (draft.photoUris.isNotBlank()) {
+                    TextButton(onClick = { draft = draft.copy(photoUris = "") }) {
+                        Text("Gespeicherte Fotos entfernen")
+                    }
+                }
                 Text("Quelle: ${draft.source}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
@@ -2664,6 +2693,14 @@ private object TowerFileTransfer {
 
     fun toTowerMedia(context: Context, towers: List<Tower>, avatarUri: String? = null): JSONArray =
         toMedia(context, avatarUri, towers)
+
+    fun copySelectedPhoto(context: Context, uri: String): String {
+        val bytes = encodeLocalImage(context, uri, 1280)
+        if (bytes.size > MAX_ACCOUNT_BACKUP_IMAGE_BYTES) {
+            throw IllegalArgumentException("Das Foto ist zu groß und konnte nicht übernommen werden.")
+        }
+        return saveEmbeddedPhoto(context, bytes, "image/webp")
+    }
 
     private fun toMedia(context: Context, avatarUri: String?, towers: List<Tower>): JSONArray {
         val media = JSONArray()

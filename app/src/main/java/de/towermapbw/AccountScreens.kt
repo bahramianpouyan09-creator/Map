@@ -6,7 +6,6 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -192,10 +191,21 @@ fun ProfileScreen(
     val api = remember(session.serverUrl) {
         AccountApi(session.serverUrl)
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
+            val permissionWarning = try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+                ""
+            } catch (_: SecurityException) {
+                "Der Bildzugriff ist nur vorübergehend verfügbar; bitte das Profilbild direkt übernehmen."
+            } catch (_: IllegalArgumentException) {
+                "Der Bildanbieter erlaubt keinen dauerhaften Zugriff; bitte das Profilbild direkt übernehmen."
+            }
             cropUri = uri
-            imageError = ""
+            imageError = permissionWarning
         }
     }
     Column(
@@ -220,7 +230,7 @@ fun ProfileScreen(
             Text("Passwort ändern")
         }
         Button(onClick = {
-            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            picker.launch(arrayOf("image/*"))
         }) { Text("Profilbild aus Galerie auswählen") }
         if (imageError.isNotBlank()) Text(imageError, color = MaterialTheme.colorScheme.error)
         if (profileError.isNotBlank()) Text(profileError, color = MaterialTheme.colorScheme.error)
@@ -374,6 +384,7 @@ fun ProfileScreen(
             onSaved = { savedUri ->
                 onAvatarChanged(savedUri)
                 cropUri = null
+                imageError = ""
             }
         )
     }
